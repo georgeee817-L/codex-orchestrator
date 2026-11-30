@@ -31,7 +31,7 @@
     },
     "deep": {
       "model": "gpt-6.2-astra",
-      "reasoning_effort": "xhigh",
+      "reasoning_effort": "high",
       "reasoning_summary": "detailed",
       "timeouts_sec": {
         "review": 480,

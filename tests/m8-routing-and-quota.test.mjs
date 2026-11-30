@@ -122,7 +122,7 @@ test('M8.1: resolveExecutionProfile handles v1.0 defaults, profiles, overrides, 
   const deep = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'review', profile: 'deep' } });
   assert.equal(deep.profile, 'deep');
   assert.equal(deep.model, 'gpt-6.2-astra');
-  assert.equal(deep.reasoning_effort, 'xhigh');
+  assert.equal(deep.reasoning_effort, 'high');
   assert.equal(deep.timeout_sec, 480);
 
   // Order overrides win over profile
@@ -486,7 +486,7 @@ test('M8.5: MCP adapter exposes v1.1 schema fields and marks cooldown_blocked as
       });
 
     const initRes = await rpc(1, 'initialize', { protocolVersion: '2024-11-05', capabilities: {} });
-    assert.equal(initRes.result.serverInfo.version, '1.2.0');
+    assert.equal(initRes.result.serverInfo.version, '1.2.1');
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
 
     const listRes = await rpc(2, 'tools/list', {});

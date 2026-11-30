@@ -216,6 +216,28 @@ function isUnmodifiedV11Profiles(profiles) {
   );
 }
 
+function isUnmodifiedV120Profiles(profiles) {
+  if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) return false;
+  const keys = Object.keys(profiles).sort();
+  if (keys.length !== 3 || keys[0] !== 'deep' || keys[1] !== 'light' || keys[2] !== 'standard') {
+    return false;
+  }
+  return (
+    profiles.light?.model === 'gpt-6.2-sol' &&
+    profiles.light?.reasoning_effort === 'high' &&
+    profiles.light?.timeouts_sec?.review === 240 &&
+    profiles.light?.timeouts_sec?.implement === 420 &&
+    profiles.standard?.model === 'gpt-6.2-sol' &&
+    profiles.standard?.reasoning_effort === 'xhigh' &&
+    profiles.standard?.timeouts_sec?.review === 360 &&
+    profiles.standard?.timeouts_sec?.implement === 720 &&
+    profiles.deep?.model === 'gpt-6.2-astra' &&
+    profiles.deep?.reasoning_effort === 'xhigh' &&
+    profiles.deep?.timeouts_sec?.review === 480 &&
+    profiles.deep?.timeouts_sec?.implement === 900
+  );
+}
+
 export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetProfiles = false } = {}) {
   const nodeExe = fs.realpathSync(process.execPath);
   const gitExe = detectGitExe();
@@ -243,7 +265,10 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
   }
 
   const useDefaultProfiles =
-    resetProfiles || !prevRuntime.profiles || isUnmodifiedV11Profiles(prevRuntime.profiles);
+    resetProfiles ||
+    !prevRuntime.profiles ||
+    isUnmodifiedV11Profiles(prevRuntime.profiles) ||
+    isUnmodifiedV120Profiles(prevRuntime.profiles);
 
   const runtimeCfg = {
     node_exe: nodeExe,

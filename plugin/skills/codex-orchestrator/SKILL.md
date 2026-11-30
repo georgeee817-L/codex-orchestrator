@@ -27,7 +27,7 @@ Before dispatching any `codex_review` or `codex_implement` call, Antigravity MUS
 | **L0: Skip GPT** | — | — | Quick file lookups, doc/comment tweaks, deterministic <=10-line edits, or running local tests to diagnose trivial errors |
 | **L1: Light** | `profile: "light"` | `gpt-6.2-sol` / `high` / 240s–420s | Locked-contract routine modules, unit test additions, single-point `rework` fixes, lightweight code checks |
 | **L2: Standard** | `profile: "standard"` | `gpt-6.2-sol` / `xhigh` / 360s–720s (500k ctx) | 2–4 file module implementations, normal design/code reviews, typical state machines & edge cases |
-| **L3: Deep** | `profile: "deep"` | `gpt-6.2-astra` / `xhigh` / 480s–900s (optional `reasoning_effort: "max"`) | **Stage 2 high-stakes blind reviews**, auth/permission/concurrency/rollback logic, red-team audits, root-cause investigations, Stage 5 final release sign-off |
+| **L3: Deep** | `profile: "deep"` | `gpt-6.2-astra` / `high` / 480s–900s (optional `reasoning_effort: "xhigh"` or `"max"`) | **Stage 2 high-stakes blind reviews**, auth/permission/concurrency/rollback logic, red-team audits, root-cause investigations, Stage 5 final release sign-off |
 
 - **Dynamic model selection & aliases**: Any valid Codex CLI model slug returned by `codex_list_models` (or configured alias such as `sol` -> `gpt-6.2-sol`, `astra` -> `gpt-6.2-astra`, `terra` -> `gpt-6.1-terra`, `luna` -> `gpt-6-luna`) can be passed explicitly via `model` to override a profile default (for example, switching from `gpt-6.2-sol` to `gpt-6.2-astra` or `gpt-6-luna`).
 - **Effort cap**: `reasoning_effort` supports `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. `ultra` is blocked by orchestrator policy to prevent automatic subagent delegation and unexpected quota burn.

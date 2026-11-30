@@ -408,6 +408,7 @@ test('M9.5: MCP adapter exposes codex_list_models, max effort enum (no ultra), a
     assert.ok(modelsBody.models.some((m) => m.slug === 'gpt-6.2-astra'));
     assert.deepEqual(modelsBody.blocked_reasoning_efforts, ['ultra']);
     assert.equal(modelsBody.profiles.deep.model, 'gpt-6.2-astra');
+    assert.equal(modelsBody.profiles.deep.reasoning_effort, 'high');
 
     const revCall = await rpc(4, 'tools/call', {
       name: 'codex_review',

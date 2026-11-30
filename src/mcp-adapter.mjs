@@ -67,7 +67,7 @@ const TOOLS = [
         base_commit: { type: 'string', description: 'Optional commit SHA; defaults to current project HEAD.' },
         session_id: { type: 'string', description: 'Optional Codex thread_id to resume when rework=true.' },
         rework: { type: 'boolean', description: 'Set true to resume/rework an existing review task.' },
-        profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh, deep=gpt-6.2-astra/xhigh). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
+        profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh, deep=gpt-6.2-astra/high). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy to control quota).' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 300, max 3600).' },
@@ -115,7 +115,7 @@ const TOOLS = [
         session_id: { type: 'string' },
         rework: { type: 'boolean' },
         max_code_retries: { type: 'integer' },
-        profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh, deep=gpt-6.2-astra/xhigh). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
+        profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh, deep=gpt-6.2-astra/high). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy to control quota).' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 900, max 3600).' },
@@ -347,7 +347,7 @@ function startMcpServer(configOpts) {
         result: {
           protocolVersion: req.params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'codex-orchestrator', version: '1.2.0' },
+          serverInfo: { name: 'codex-orchestrator', version: '1.2.1' },
         },
       });
     }

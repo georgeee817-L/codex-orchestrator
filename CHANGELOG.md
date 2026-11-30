@@ -2,6 +2,10 @@
 
 These tags reconstruct the project milestones for its first public distribution. Each entry describes the implementation at that milestone.
 
+## 1.2.1
+
+Lower default reasoning effort for deep review.
+
 ## 1.2.0
 
 Dynamic model catalog, aliases and reasoning-effort limits.
