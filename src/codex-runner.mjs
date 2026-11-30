@@ -96,7 +96,7 @@ export function validateTimeoutSec(rawTimeout) {
 }
 
 export function buildCodexArgs({ runtime, order, sandboxMode, auth = null }) {
-  const effort = assertValidEffort(order.reasoning_effort || runtime.default_reasoning_effort || 'xhigh');
+  const effort = assertValidEffort(order.reasoning_effort || runtime.default_reasoning_effort || 'high');
   const summary = order.reasoning_summary || runtime.default_reasoning_summary || 'detailed';
   const winSandbox = runtime.windows_sandbox || 'elevated';
   const forcedLogin = auth?.forced_login_method || 'chatgpt';

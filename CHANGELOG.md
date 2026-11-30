@@ -2,6 +2,10 @@
 
 These tags reconstruct the project milestones for its first public distribution. Each entry describes the implementation at that milestone.
 
+## 1.2.3
+
+Updated light, standard and deep profiles and approval rules.
+
 ## 1.2.2
 
 Explicit approval for elevated reasoning requests.

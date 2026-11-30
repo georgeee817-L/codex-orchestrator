@@ -216,7 +216,7 @@ function isUnmodifiedV11Profiles(profiles) {
   );
 }
 
-function isUnmodifiedV120Profiles(profiles) {
+function isUnmodifiedV12EarlyProfiles(profiles) {
   if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) return false;
   const keys = Object.keys(profiles).sort();
   if (keys.length !== 3 || keys[0] !== 'deep' || keys[1] !== 'light' || keys[2] !== 'standard') {
@@ -232,7 +232,7 @@ function isUnmodifiedV120Profiles(profiles) {
     profiles.standard?.timeouts_sec?.review === 360 &&
     profiles.standard?.timeouts_sec?.implement === 720 &&
     profiles.deep?.model === 'gpt-6.2-astra' &&
-    profiles.deep?.reasoning_effort === 'xhigh' &&
+    (profiles.deep?.reasoning_effort === 'xhigh' || profiles.deep?.reasoning_effort === 'high') &&
     profiles.deep?.timeouts_sec?.review === 480 &&
     profiles.deep?.timeouts_sec?.implement === 900
   );
@@ -268,7 +268,12 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
     resetProfiles ||
     !prevRuntime.profiles ||
     isUnmodifiedV11Profiles(prevRuntime.profiles) ||
-    isUnmodifiedV120Profiles(prevRuntime.profiles);
+    isUnmodifiedV12EarlyProfiles(prevRuntime.profiles);
+
+  const defaultEffort =
+    useDefaultProfiles && (!prevRuntime.default_reasoning_effort || prevRuntime.default_reasoning_effort === 'xhigh')
+      ? 'high'
+      : (prevRuntime.default_reasoning_effort || 'high');
 
   const runtimeCfg = {
     node_exe: nodeExe,
@@ -276,7 +281,7 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
     codex_exe: codexExe,
     codex_cli_version: codexVersion,
     windows_sandbox: prevRuntime.windows_sandbox || 'elevated',
-    default_reasoning_effort: prevRuntime.default_reasoning_effort || 'xhigh',
+    default_reasoning_effort: defaultEffort,
     default_reasoning_summary: prevRuntime.default_reasoning_summary || 'detailed',
     default_timeouts_sec: prevRuntime.default_timeouts_sec || { review: 300, implement: 900 },
     profiles: useDefaultProfiles ? DEFAULT_PROFILES : prevRuntime.profiles,

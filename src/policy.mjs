@@ -29,13 +29,13 @@ export const VALID_AUTH_MODES = new Set(['auto', 'chatgpt', 'api_key']);
 export const DEFAULT_PROFILES = Object.freeze({
   light: Object.freeze({
     model: 'gpt-6.2-sol',
-    reasoning_effort: 'high',
+    reasoning_effort: 'medium',
     reasoning_summary: 'concise',
     timeouts_sec: Object.freeze({ review: 240, implement: 420 }),
   }),
   standard: Object.freeze({
     model: 'gpt-6.2-sol',
-    reasoning_effort: 'xhigh',
+    reasoning_effort: 'high',
     reasoning_summary: 'detailed',
     timeouts_sec: Object.freeze({ review: 360, implement: 720 }),
   }),
@@ -182,7 +182,7 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
 
   const rawEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
     ? order.reasoning_effort
-    : (selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'xhigh');
+    : (selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'high');
   const reasoningEffort = assertValidEffort(rawEffort);
 
   const reasoningSummary = order.reasoning_summary !== undefined && order.reasoning_summary !== null

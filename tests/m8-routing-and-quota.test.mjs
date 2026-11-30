@@ -92,7 +92,7 @@ process.stdin.on('end', () => {
 
 test('M8.1: resolveExecutionProfile handles v1.0 defaults, profiles, overrides, and invalid profile', () => {
   const baseRt = {
-    default_reasoning_effort: 'xhigh',
+    default_reasoning_effort: 'high',
     default_reasoning_summary: 'detailed',
     default_timeouts_sec: { review: 300, implement: 900 },
   };
@@ -101,7 +101,7 @@ test('M8.1: resolveExecutionProfile handles v1.0 defaults, profiles, overrides, 
   const v1 = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'review' } });
   assert.equal(v1.profile, null);
   assert.equal(v1.model, null);
-  assert.equal(v1.reasoning_effort, 'xhigh');
+  assert.equal(v1.reasoning_effort, 'high');
   assert.equal(v1.reasoning_summary, 'detailed');
   assert.equal(v1.timeout_sec, 300);
 
@@ -109,14 +109,14 @@ test('M8.1: resolveExecutionProfile handles v1.0 defaults, profiles, overrides, 
   const light = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'implement', profile: 'light' } });
   assert.equal(light.profile, 'light');
   assert.equal(light.model, 'gpt-6.2-sol');
-  assert.equal(light.reasoning_effort, 'high');
+  assert.equal(light.reasoning_effort, 'medium');
   assert.equal(light.reasoning_summary, 'concise');
   assert.equal(light.timeout_sec, 420);
 
   const standard = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'implement', profile: 'standard' } });
   assert.equal(standard.profile, 'standard');
   assert.equal(standard.model, 'gpt-6.2-sol');
-  assert.equal(standard.reasoning_effort, 'xhigh');
+  assert.equal(standard.reasoning_effort, 'high');
   assert.equal(standard.timeout_sec, 720);
 
   const deep = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'review', profile: 'deep' } });
@@ -282,7 +282,7 @@ test('M8.3: parseRetryAfterSec and ChatGPT quota cooldown circuit breaker + earl
     assert.equal(r1.record.status, 'rate_limited');
     assert.equal(r1.record.profile, 'light');
     assert.equal(r1.record.model, 'gpt-6.2-sol');
-    assert.equal(r1.record.reasoning_effort, 'high');
+    assert.equal(r1.record.reasoning_effort, 'medium');
     assert.equal(fs.readFileSync(countFile, 'utf8'), '1');
 
     const q1 = getQuotaStatus(stateDir);
@@ -486,7 +486,7 @@ test('M8.5: MCP adapter exposes v1.1 schema fields and marks cooldown_blocked as
       });
 
     const initRes = await rpc(1, 'initialize', { protocolVersion: '2024-11-05', capabilities: {} });
-    assert.equal(initRes.result.serverInfo.version, '1.2.2');
+    assert.equal(initRes.result.serverInfo.version, '1.2.3');
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
 
     const listRes = await rpc(2, 'tools/list', {});
@@ -513,7 +513,7 @@ test('M8.5: MCP adapter exposes v1.1 schema fields and marks cooldown_blocked as
     assert.equal(body1.record.status, 'rate_limited');
     assert.equal(body1.record.profile, 'light');
     assert.equal(body1.record.model, 'gpt-6.2-sol');
-    assert.equal(body1.record.reasoning_effort, 'high');
+    assert.equal(body1.record.reasoning_effort, 'medium');
 
     // Subsequent call must return cooldown_blocked and isError=true
     const call2 = await rpc(4, 'tools/call', {

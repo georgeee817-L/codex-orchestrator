@@ -631,8 +631,8 @@ export function executeListModels({ includeHidden = false, bundledOnly = false }
     blocked_reasoning_efforts: Array.from(BLOCKED_EFFORTS),
     require_elevated_approval: policy.quota.require_elevated_approval,
     elevated_tiers: [
+      "reasoning_effort='xhigh' (any model, e.g. gpt-6.2-sol or gpt-6.2-astra)",
       "reasoning_effort='max' (any model)",
-      "Astra models (e.g. gpt-6.2-astra) with reasoning_effort='xhigh'",
     ],
   };
 }

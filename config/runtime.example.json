@@ -4,7 +4,7 @@
   "codex_exe": "<ABSOLUTE_PATH_TO_CODEX_EXE>",
   "codex_cli_version": "0.172.0",
   "windows_sandbox": "elevated",
-  "default_reasoning_effort": "xhigh",
+  "default_reasoning_effort": "high",
   "default_reasoning_summary": "detailed",
   "default_timeouts_sec": {
     "review": 300,
@@ -13,7 +13,7 @@
   "profiles": {
     "light": {
       "model": "gpt-6.2-sol",
-      "reasoning_effort": "high",
+      "reasoning_effort": "medium",
       "reasoning_summary": "concise",
       "timeouts_sec": {
         "review": 240,
@@ -22,7 +22,7 @@
     },
     "standard": {
       "model": "gpt-6.2-sol",
-      "reasoning_effort": "xhigh",
+      "reasoning_effort": "high",
       "reasoning_summary": "detailed",
       "timeouts_sec": {
         "review": 360,
