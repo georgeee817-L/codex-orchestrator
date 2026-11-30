@@ -1,0 +1,12 @@
+state/
+scratch/
+orders/*
+!orders/.gitkeep
+config/runtime.json
+config/projects.json
+*.tmp.*
+.env
+.env.*
+*.pem
+*.key
+*.log

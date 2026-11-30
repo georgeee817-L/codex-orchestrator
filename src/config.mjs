@@ -1,0 +1,61 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const ORCH_ROOT = path.resolve(__dirname, '..');
+
+function resolveConfigDir(opts) {
+  if (opts?.configDir) return path.resolve(opts.configDir);
+  return path.join(ORCH_ROOT, 'config');
+}
+
+function assertRegularFile(filePath, label) {
+  let st;
+  try {
+    st = fs.statSync(filePath);
+  } catch (err) {
+    throw new Error(`Invalid runtime config ${label} (${filePath}): ${err.message}`);
+  }
+  if (!st.isFile()) {
+    throw new Error(`Invalid runtime config ${label}: must be a regular file (${filePath})`);
+  }
+}
+
+export function loadRuntimeConfig(opts = {}) {
+  const configPath = typeof opts === 'string'
+    ? path.resolve(opts)
+    : (opts?.configPath ? path.resolve(opts.configPath) : path.join(resolveConfigDir(opts), 'runtime.json'));
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const cfg = JSON.parse(raw);
+  for (const key of ['node_exe', 'git_exe', 'codex_exe']) {
+    if (typeof cfg[key] !== 'string' || !cfg[key].trim() || !path.isAbsolute(cfg[key])) {
+      throw new Error(`Invalid runtime config: ${key} must be an absolute path`);
+    }
+    assertRegularFile(cfg[key], key);
+  }
+  const stateDir = typeof opts === 'object' && opts?.stateDir
+    ? path.resolve(opts.stateDir)
+    : path.resolve(cfg.state_dir || path.join(ORCH_ROOT, 'state'));
+  return {
+    ...cfg,
+    state_dir: stateDir,
+    default_timeouts_sec: {
+      review: Number(cfg.default_timeouts_sec?.review || 300),
+      implement: Number(cfg.default_timeouts_sec?.implement || 900),
+    },
+  };
+}
+
+export function loadProjectsConfig(opts = {}) {
+  const filePath = typeof opts === 'string'
+    ? path.resolve(opts)
+    : (opts?.projectsPath ? path.resolve(opts.projectsPath) : path.join(resolveConfigDir(opts), 'projects.json'));
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const cfg = JSON.parse(raw);
+  if (!Array.isArray(cfg.projects)) {
+    throw new Error('Invalid projects config: projects must be an array');
+  }
+  return cfg;
+}

@@ -1,0 +1,96 @@
+# Codex Orchestrator (for Google Antigravity + ChatGPT Plus)
+
+Zero-dependency Node.js orchestrator, independent verifier, and **Google Antigravity Plugin** that lets Antigravity orchestrate **OpenAI Codex CLI** (using your existing ChatGPT Plus subscription, **no extra API key required**).
+
+Instead of blindly trusting model self-reports or granting unrestricted disk access, every delegation runs through an isolated `git worktree`, an independent filesystem-vs-baseline audit, snapshot verification, transactional allowlist patching, and a real cross-module integration gate.
+
+---
+
+## Architecture
+
+```text
+Antigravity (Planner / Verifier / Integrator)
+   │  uses Skill + thin stdio MCP (`src/mcp-adapter.mjs`, timeoutSeconds: 960)
+   ▼
+Core Runner & Guards (`src/*.mjs`)
+   ├─ M1 Registry & Path Guard      : project whitelist, git toplevel check, NTFS junction/ADS guard
+   ├─ M2 Workspace Manager          : atomic run_token locks, disabled git hooks, detached worktree
+   ├─ M3 Codex Runner               : direct binary spawn, UTF-8 stdin, `--ignore-user-config`, process-tree kill
+   ├─ M4 Verifier & Patch Applier   : filesystem-vs-baseline audit, snapshot test run, wx create + rollback
+   └─ M5 Integration Gate           : full-tree content digest + real cross-module smoke/integration tests
+```
+
+### Why `--ignore-user-config --ignore-rules`?
+When Codex CLI runs on a machine that also has the Codex Desktop App installed, default invocations inherit desktop MCP servers and memory stores outside the CLI sandbox. Passing `--ignore-user-config --ignore-rules -c windows.sandbox="elevated" -c forced_login_method="chatgpt"` keeps your ChatGPT Plus OAuth login while isolating each worker run cleanly.
+
+---
+
+## Prerequisites
+
+1. **Node.js** `>= 20` (tested on Node `v26.8.1`).
+2. **Git** (on Windows, portable **MinGit** or **Git for Windows** works).
+3. **OpenAI Codex CLI** (`npm install -g @openai/codex`) logged in with your ChatGPT Plus account (`codex login`).
+
+---
+
+## Quick Start on Windows
+
+```bash
+git clone <repository-url> codex-orchestrator
+cd codex-orchestrator
+
+# 1. Auto-detect node/git/codex, generate local config/*.json, and install the Antigravity Plugin
+node scripts/setup.mjs
+
+# 2. Register a Git repository you want Antigravity + Codex to work on
+#    (Add `--shared-dep node_modules` so isolated verification snapshots can mount local dependencies)
+node scripts/setup.mjs register my-app /path/to/my-app --modes review,implement,integrate --shared-dep node_modules
+
+# 3. Verify environment & tests
+node scripts/setup.mjs doctor
+npm test
+```
+
+> **Note**: Local machine files (`config/runtime.json`, `config/projects.json`, `state/`, `scratch/`) are gitignored so your personal paths and task logs are never committed. Templates live in `config/runtime.example.json` and `config/projects.example.json`.
+
+---
+
+## Using with Antigravity
+
+`node scripts/setup.mjs` automatically renders `plugin/` into `~/.gemini/config/plugins/codex-orchestrator/` with:
+- `plugin.json`
+- `mcp_config.json` (using resolved absolute paths and `timeoutSeconds: 960`)
+- `skills/codex-orchestrator/SKILL.md` (5-stage workflow: prototype → blind adversarial review → final contract → module-by-module implementation → integration gate)
+
+Open a new conversation in Antigravity and toggle **Codex Orchestrator** under **Customizations / Plugins** if needed.
+
+---
+
+## CLI Usage (Direct / Scripted)
+
+```bash
+node src/cli.mjs run orders/my-task.order.json
+node src/cli.mjs verify <task_id>
+node src/cli.mjs apply <task_id>
+node src/cli.mjs integrate <project_id> orders/integration.json
+node src/cli.mjs status <task_id>
+node src/cli.mjs cancel <task_id>
+node src/cli.mjs doctor
+node src/cli.mjs cleanup [--project <id>] [--include-failed] [--dry-run]
+node src/cli.mjs unlock <project_id> --force-reconciled
+```
+
+---
+
+## Repository Layout
+
+- `src/` — Core orchestrator modules (`config.mjs`, `path-guard.mjs`, `registry.mjs`, `workspace-manager.mjs`, `codex-runner.mjs`, `verifier-applier.mjs`, `integration-gate.mjs`, `cli.mjs`, `mcp-adapter.mjs`)
+- `plugin/` — Portable Antigravity Plugin source (`plugin.json`, `mcp_config.template.json`, `skills/codex-orchestrator/SKILL.md`)
+- `scripts/setup.mjs` — Cross-machine auto-setup, project registration, and plugin installer
+- `config/` — Example templates (`*.example.json`); local `runtime.json` & `projects.json` are gitignored
+- `tests/` — Automated unit & negative-boundary test suite (`node --test`)
+- `PILOT_REPORT.md` — Recorded 4-gate end-to-end Windows validation report
+
+## License
+
+[MIT](LICENSE)

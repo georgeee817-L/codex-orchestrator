@@ -1,0 +1,399 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import {
+  executeApplyTask,
+  executeCancelTask,
+  executeCleanup,
+  executeDoctor,
+  executeIntegrateProject,
+  executeRunOrder,
+  executeStatusTask,
+} from './cli.mjs';
+import { loadProjectsConfig, loadRuntimeConfig } from './config.mjs';
+import { resolveProject } from './registry.mjs';
+import {
+  atomicWriteJson,
+  runGit,
+  validateTaskId,
+} from './workspace-manager.mjs';
+
+function parseCliOpts(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--config-dir' && argv[i + 1]) {
+      opts.configDir = path.resolve(argv[++i]);
+    } else if (argv[i] === '--state-dir' && argv[i + 1]) {
+      opts.stateDir = path.resolve(argv[++i]);
+    }
+  }
+  return opts;
+}
+
+const TOOLS = [
+  {
+    name: 'codex_list_projects',
+    description: 'List registered projects in the Codex Orchestrator whitelist (ids, roots, allowed modes, sandbox modes).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_review',
+    description: 'Run a read-only Codex (ChatGPT Plus) architectural or code review in an isolated worktree. Defaults to xhigh reasoning.',
+    inputSchema: {
+      type: 'object',
+      required: ['task_id', 'project_id', 'prompt'],
+      properties: {
+        task_id: { type: 'string', description: 'Unique task identifier (alphanumeric, -, _, internal .).' },
+        project_id: { type: 'string', description: 'Registered project_id from codex_list_projects.' },
+        prompt: { type: 'string', description: 'Review instructions passed to Codex via UTF-8 stdin.' },
+        base_commit: { type: 'string', description: 'Optional commit SHA; defaults to current project HEAD.' },
+        session_id: { type: 'string', description: 'Optional Codex thread_id to resume when rework=true.' },
+        rework: { type: 'boolean', description: 'Set true to resume/rework an existing review task.' },
+        model: { type: 'string', description: 'Optional model override; null/omitted uses Codex CLI default.' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
+        timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 300, max 3600).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_implement',
+    description: 'Run Codex in an isolated git worktree to implement a module strictly within allowed_changes, then run independent audit & verify_commands.',
+    inputSchema: {
+      type: 'object',
+      required: ['task_id', 'project_id', 'prompt', 'allowed_changes', 'verify_commands'],
+      properties: {
+        task_id: { type: 'string' },
+        project_id: { type: 'string' },
+        prompt: { type: 'string' },
+        base_commit: { type: 'string', description: 'Optional commit SHA; defaults to current project HEAD.' },
+        allowed_changes: {
+          type: 'object',
+          required: ['modify', 'create', 'delete'],
+          properties: {
+            modify: { type: 'array', items: { type: 'string' } },
+            create: { type: 'array', items: { type: 'string' } },
+            delete: { type: 'array', items: { type: 'string' } },
+          },
+          additionalProperties: false,
+        },
+        verify_commands: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['argv'],
+            properties: {
+              name: { type: 'string' },
+              argv: { type: 'array', items: { type: 'string' } },
+              timeout_sec: { type: 'number' },
+            },
+            additionalProperties: false,
+          },
+        },
+        allow_empty_verify: { type: 'boolean' },
+        session_id: { type: 'string' },
+        rework: { type: 'boolean' },
+        max_code_retries: { type: 'integer' },
+        model: { type: 'string' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
+        timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 900, max 3600).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_apply',
+    description: 'Apply verified allowlist changes from a verified_ready_to_apply implement task into the target project with drift check and rollback protection.',
+    inputSchema: {
+      type: 'object',
+      required: ['task_id'],
+      properties: {
+        task_id: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_integrate',
+    description: 'Run cross-module integration cases against an isolated snapshot of the target project and verify candidate digest consistency.',
+    inputSchema: {
+      type: 'object',
+      required: ['project_id', 'integration_cases'],
+      properties: {
+        project_id: { type: 'string' },
+        integration_cases: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['argv'],
+            properties: {
+              name: { type: 'string' },
+              argv: { type: 'array', items: { type: 'string' } },
+              timeout_sec: { type: 'number' },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_status',
+    description: 'Fetch the saved run_record.json (and live_progress if currently running) for a task_id.',
+    inputSchema: {
+      type: 'object',
+      required: ['task_id'],
+      properties: {
+        task_id: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_cancel',
+    description: 'Cancel an active Codex task, terminate its Windows process tree, preserve the workspace, and release the lock if confirmed dead.',
+    inputSchema: {
+      type: 'object',
+      required: ['task_id'],
+      properties: {
+        task_id: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_doctor',
+    description: 'Run a non-destructive health check on toolchain, Codex login status, Antigravity plugin sync, stale locks, and registered projects.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codex_cleanup',
+    description: 'Safely clean up finished/applied (and optionally failed) isolated worktrees and run git worktree prune. Never touches running or unknown_needs_reconcile tasks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string' },
+        task_id: { type: 'string' },
+        include_failed: { type: 'boolean' },
+        dry_run: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+];
+
+function resolveHeadSha(runtime, projectRoot) {
+  const res = runGit(runtime.git_exe, projectRoot, ['rev-parse', 'HEAD'], runtime.state_dir);
+  if (res.status !== 0) {
+    throw new Error(`Failed to resolve HEAD in ${projectRoot}: ${res.stderr}`);
+  }
+  return res.stdout.trim();
+}
+
+async function dispatchTool(name, args, configOpts, onProgress = null) {
+  const runtime = loadRuntimeConfig(configOpts);
+  const projectsConfig = loadProjectsConfig(configOpts);
+
+  if (name === 'codex_list_projects') {
+    return {
+      projects: (projectsConfig.projects || []).map((p) => ({
+        project_id: p.project_id,
+        root_path: p.root_path,
+        allowed_modes: p.allowed_modes,
+        sandbox_mode: p.sandbox_mode || 'workspace-write',
+        allowed_command_bins: p.allowed_command_bins || [],
+        shared_readonly_dirs: p.shared_readonly_dirs || [],
+      })),
+    };
+  }
+
+  if (name === 'codex_review' || name === 'codex_implement') {
+    const mode = name === 'codex_review' ? 'review' : 'implement';
+    validateTaskId(args.task_id);
+    const project = resolveProject(args.project_id, mode, projectsConfig, args.allowed_changes || null, runtime);
+    const baseCommit = args.base_commit || resolveHeadSha(runtime, project.root_path);
+    const order = {
+      task_id: args.task_id,
+      order_version: 1,
+      project_id: args.project_id,
+      mode,
+      base_commit: baseCommit,
+      session_id: args.session_id || null,
+      rework: Boolean(args.rework),
+      prompt: args.prompt,
+      model: args.model || null,
+      reasoning_effort: args.reasoning_effort || runtime.default_reasoning_effort || 'xhigh',
+      reasoning_summary: runtime.default_reasoning_summary || 'detailed',
+      timeout_sec: args.timeout_sec || runtime.default_timeouts_sec?.[mode] || (mode === 'review' ? 300 : 900),
+      max_code_retries: Number.isInteger(args.max_code_retries) ? args.max_code_retries : 2,
+      allowed_changes: args.allowed_changes || { modify: [], create: [], delete: [] },
+      verify_commands: args.verify_commands || [],
+      allow_empty_verify: Boolean(args.allow_empty_verify),
+    };
+    const orderPath = path.join(runtime.state_dir, 'orders', `${args.task_id}.order.json`);
+    atomicWriteJson(orderPath, order);
+    return executeRunOrder(orderPath, { runtime, projectsConfig, onProgress });
+  }
+
+  if (name === 'codex_apply') {
+    return executeApplyTask(args.task_id, { runtime, projectsConfig });
+  }
+
+  if (name === 'codex_integrate') {
+    const specPath = path.join(runtime.state_dir, 'orders', `integrate-${Date.now()}.json`);
+    atomicWriteJson(specPath, { integration_cases: args.integration_cases });
+    return executeIntegrateProject(args.project_id, specPath, { runtime, projectsConfig });
+  }
+
+  if (name === 'codex_status') {
+    return executeStatusTask(args.task_id, { runtime });
+  }
+
+  if (name === 'codex_cancel') {
+    return executeCancelTask(args.task_id, { runtime });
+  }
+
+  if (name === 'codex_doctor') {
+    return executeDoctor({ runtime, projectsConfig });
+  }
+
+  if (name === 'codex_cleanup') {
+    return executeCleanup(
+      {
+        projectId: args.project_id || null,
+        taskId: args.task_id || null,
+        includeFailed: Boolean(args.include_failed),
+        dryRun: Boolean(args.dry_run),
+      },
+      { runtime, projectsConfig }
+    );
+  }
+
+  throw new Error(`Unknown tool: ${name}`);
+}
+
+function sendJson(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
+
+function startMcpServer(configOpts) {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  });
+
+  rl.on('line', async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let req;
+    try {
+      req = JSON.parse(trimmed);
+    } catch (err) {
+      sendJson({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${err.message}` } });
+      return;
+    }
+
+    const id = req.id;
+    const isNotification = id === undefined || id === null;
+
+    if (req.method === 'notifications/initialized' || req.method === 'notifications/cancelled') {
+      return;
+    }
+
+    if (req.method === 'initialize') {
+      if (isNotification) return;
+      return sendJson({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: req.params?.protocolVersion || '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'codex-orchestrator', version: '1.0.0' },
+        },
+      });
+    }
+
+    if (req.method === 'ping') {
+      if (isNotification) return;
+      return sendJson({ jsonrpc: '2.0', id, result: {} });
+    }
+
+    if (req.method === 'tools/list') {
+      if (isNotification) return;
+      return sendJson({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+    }
+
+    if (req.method === 'tools/call') {
+      if (isNotification) return;
+      const toolName = req.params?.name;
+      const toolArgs = req.params?.arguments || {};
+      const progressToken = req.params?._meta?.progressToken;
+      let progressSeq = 0;
+      const onProgress = progressToken !== undefined && progressToken !== null
+        ? (info) => {
+            progressSeq += 1;
+            const sec = (Number(info.elapsed_ms || 0) / 1000).toFixed(1);
+            const msg = `[+${sec}s] ${info.phase} (cmds=${info.command_executions || 0})${info.preview ? `: ${info.preview}` : ''}`;
+            sendJson({
+              jsonrpc: '2.0',
+              method: 'notifications/progress',
+              params: {
+                progressToken,
+                progress: progressSeq,
+                message: msg,
+              },
+            });
+          }
+        : null;
+      try {
+        const result = await dispatchTool(toolName, toolArgs, configOpts, onProgress);
+        const isErr =
+          Boolean(result?.busy) ||
+          (result?.record && ['failed', 'timed_out', 'auth_required', 'rate_limited', 'verify_failed', 'unknown_needs_reconcile'].includes(result.record.status)) ||
+          (result?.confirm && !result.confirm.confirmed) ||
+          result?.health === 'fail';
+        return sendJson({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            isError: Boolean(isErr),
+          },
+        });
+      } catch (err) {
+        return sendJson({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ error: String(err?.message || err) }, null, 2) }],
+            isError: true,
+          },
+        });
+      }
+    }
+
+    if (!isNotification) {
+      sendJson({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Method not found: ${req.method}` },
+      });
+    }
+  });
+}
+
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) {
+  const configOpts = parseCliOpts(process.argv.slice(2));
+  startMcpServer(configOpts);
+}

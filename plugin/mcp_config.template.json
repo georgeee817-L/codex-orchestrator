@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "codex-orchestrator": {
+      "command": "{{NODE_EXE}}",
+      "args": ["{{MCP_ADAPTER_JS}}"],
+      "timeoutSeconds": 960
+    }
+  }
+}

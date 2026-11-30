@@ -1,0 +1,176 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ORCH_ROOT } from './config.mjs';
+import { assertInsideRoot } from './path-guard.mjs';
+import { resolveProject } from './registry.mjs';
+import { getGitStatusEntries, isPidAlive, readLockHolder } from './workspace-manager.mjs';
+
+function checkBin(binPath, args = ['--version']) {
+  if (!binPath || !fs.existsSync(binPath)) {
+    return { ok: false, path: binPath || null, error: 'missing' };
+  }
+  const res = spawnSync(binPath, args, { encoding: 'utf8', shell: false, windowsHide: true, timeout: 10000 });
+  return {
+    ok: !res.error && res.status === 0,
+    path: binPath,
+    output: ((res.stdout || '') + (res.stderr || '')).trim().split(/\r?\n/)[0] || '',
+  };
+}
+
+/**
+ * Run a non-destructive health check across toolchain, login status (no secrets read),
+ * Antigravity plugin installation, locks/reconcile tasks, and registered projects.
+ */
+export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, pluginBaseDir = null }) {
+  const hints = [];
+  let health = 'ok';
+  const bump = (level) => {
+    if (level === 'fail') health = 'fail';
+    else if (level === 'warn' && health === 'ok') health = 'warn';
+  };
+
+  const nodeChk = checkBin(runtime.node_exe, ['-v']);
+  const gitChk = checkBin(runtime.git_exe, ['--version']);
+  const codexChk = checkBin(runtime.codex_exe, ['--version']);
+  const loginChk = checkBin(runtime.codex_exe, ['login', 'status']);
+  if (!nodeChk.ok || !gitChk.ok || !codexChk.ok) {
+    bump('fail');
+    hints.push('One or more core binaries (node/git/codex) are missing or broken; run `node scripts/setup.mjs`.');
+  }
+  if (!loginChk.ok || !/logged in/i.test(loginChk.output || '')) {
+    bump('warn');
+    hints.push('Codex CLI does not appear logged in; run `codex login` in a terminal.');
+  }
+
+  // Plugin check
+  const pluginDir = pluginBaseDir
+    ? path.resolve(pluginBaseDir)
+    : path.join(os.homedir(), '.gemini', 'config', 'plugins', 'codex-orchestrator');
+  const pluginFiles = {
+    plugin_json: fs.existsSync(path.join(pluginDir, 'plugin.json')),
+    skill_md: fs.existsSync(path.join(pluginDir, 'skills', 'codex-orchestrator', 'SKILL.md')),
+    mcp_config_json: fs.existsSync(path.join(pluginDir, 'mcp_config.json')),
+  };
+  let mcpConfigValid = false;
+  if (pluginFiles.mcp_config_json) {
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(pluginDir, 'mcp_config.json'), 'utf8'));
+      const srv = m?.mcpServers?.['codex-orchestrator'];
+      const expectedAdapter = path.join(repoRoot, 'src', 'mcp-adapter.mjs');
+      mcpConfigValid = Boolean(
+        srv &&
+        srv.command === runtime.node_exe &&
+        Array.isArray(srv.args) &&
+        path.resolve(srv.args[0] || '') === path.resolve(expectedAdapter) &&
+        Number(srv.timeoutSeconds) >= 600
+      );
+    } catch {
+      mcpConfigValid = false;
+    }
+  }
+  if (!pluginFiles.plugin_json || !pluginFiles.skill_md || !pluginFiles.mcp_config_json || !mcpConfigValid) {
+    bump('warn');
+    hints.push('Antigravity plugin is missing or out of sync; run `node scripts/setup.mjs`.');
+  }
+
+  // Locks & reconcile tasks
+  const stateDir = runtime.state_dir;
+  const locksDir = path.join(stateDir, 'locks');
+  const locks = [];
+  if (fs.existsSync(locksDir)) {
+    for (const f of fs.readdirSync(locksDir)) {
+      if (!f.endsWith('.lock.json')) continue;
+      const projId = f.replace(/\.lock\.json$/, '');
+      const holder = readLockHolder(stateDir, projId);
+      const alive = Boolean(
+        holder && !holder.corrupt && (isPidAlive(holder.codex_pid) || isPidAlive(holder.pid))
+      );
+      locks.push({ project_id: projId, corrupt: Boolean(holder?.corrupt), alive, holder });
+      if (holder?.corrupt || !alive) {
+        bump('warn');
+        hints.push(`Stale or corrupt lock detected for '${projId}'; inspect and run \`node src/cli.mjs unlock ${projId} --force-reconciled\`.`);
+      }
+    }
+  }
+
+  const tasksDir = path.join(stateDir, 'tasks');
+  const reconcileTasks = [];
+  if (fs.existsSync(tasksDir)) {
+    for (const f of fs.readdirSync(tasksDir)) {
+      if (!f.endsWith('.json') || f.endsWith('.progress.json')) continue;
+      try {
+        const rec = JSON.parse(fs.readFileSync(path.join(tasksDir, f), 'utf8'));
+        if (rec.status === 'unknown_needs_reconcile') {
+          reconcileTasks.push(rec.task_id);
+        }
+      } catch {
+        // ignore unreadable
+      }
+    }
+  }
+  if (reconcileTasks.length > 0) {
+    bump('fail');
+    hints.push(`Tasks in unknown_needs_reconcile: ${reconcileTasks.join(', ')}. Inspect workspaces before unlocking.`);
+  }
+
+  const wsRoot = path.join(stateDir, 'workspaces');
+  const workspaceCount = fs.existsSync(wsRoot) ? fs.readdirSync(wsRoot).length : 0;
+  if (workspaceCount > 0) {
+    hints.push(`${workspaceCount} workspace(s) present under state/workspaces; run \`node src/cli.mjs cleanup\` when ready.`);
+  }
+
+  // Projects check
+  const projects = [];
+  for (const p of projectsConfig?.projects || []) {
+    try {
+      const modeToCheck = (p.allowed_modes && p.allowed_modes[0]) || 'review';
+      const resolved = resolveProject(p.project_id, modeToCheck, projectsConfig, null, runtime);
+      const dirtyCount = getGitStatusEntries(runtime.git_exe, resolved.root_path, stateDir).length;
+      const missingShared = [];
+      for (const rel of resolved.shared_readonly_dirs) {
+        const { resolved: absDep } = assertInsideRoot(resolved.root_path, rel);
+        if (!fs.existsSync(absDep)) missingShared.push(rel);
+      }
+      if (missingShared.length > 0) {
+        bump('warn');
+        hints.push(`Project '${p.project_id}' missing shared_readonly_dirs: ${missingShared.join(', ')}`);
+      }
+      projects.push({
+        project_id: p.project_id,
+        ok: true,
+        root_path: resolved.root_path,
+        dirty_count: dirtyCount,
+        shared_readonly_dirs: resolved.shared_readonly_dirs,
+        missing_shared_dirs: missingShared,
+      });
+    } catch (err) {
+      bump('fail');
+      projects.push({ project_id: p.project_id, ok: false, error: err.message });
+      hints.push(`Project '${p.project_id}' check failed: ${err.message}`);
+    }
+  }
+
+  return {
+    health,
+    toolchain: {
+      node: nodeChk,
+      git: gitChk,
+      codex: codexChk,
+      codex_login: loginChk,
+    },
+    plugin: {
+      dir: pluginDir,
+      ...pluginFiles,
+      mcp_config_valid: mcpConfigValid,
+    },
+    state: {
+      locks,
+      reconcile_tasks: reconcileTasks,
+      workspace_count: workspaceCount,
+    },
+    projects,
+    hints,
+  };
+}

@@ -1,0 +1,16 @@
+{
+  "projects": [
+    {
+      "project_id": "my-project",
+      "root_path": "<ABSOLUTE_PATH_TO_GIT_REPO_ROOT>",
+      "allowed_modes": ["review", "implement", "integrate"],
+      "sandbox_mode": "workspace-write",
+      "allowed_command_bins": ["<ABSOLUTE_PATH_TO_NODE_EXE>"],
+      "allowed_prompt_roots": [
+        "<ABSOLUTE_PATH_TO_ORCH_ROOT>/scratch",
+        "<ABSOLUTE_PATH_TO_ORCH_ROOT>/orders"
+      ],
+      "shared_readonly_dirs": ["node_modules"]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "node_exe": "<ABSOLUTE_PATH_TO_NODE_EXE>",
+  "git_exe": "<ABSOLUTE_PATH_TO_GIT_EXE>",
+  "codex_exe": "<ABSOLUTE_PATH_TO_CODEX_EXE>",
+  "codex_cli_version": "0.172.0",
+  "windows_sandbox": "elevated",
+  "default_reasoning_effort": "xhigh",
+  "default_reasoning_summary": "detailed",
+  "default_timeouts_sec": {
+    "review": 300,
+    "implement": 900
+  },
+  "proxy_url": null,
+  "state_dir": "<ABSOLUTE_PATH_TO_STATE_DIR>"
+}

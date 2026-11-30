@@ -1,0 +1,545 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { killProcessTree, runCodex } from './codex-runner.mjs';
+import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
+import { runDoctor } from './doctor.mjs';
+import { confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
+import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
+import {
+  applyVerifiedChanges,
+  auditWorkspace,
+  computeAllowlistDigest,
+  runVerifyCommands,
+} from './verifier-applier.mjs';
+import {
+  acquireWorkspaceLock,
+  atomicWriteJson,
+  cleanupWorkspaces,
+  forceUnlockWorkspace,
+  isPidAlive,
+  lockFilePath,
+  prepareWorkspace,
+  readLockHolder,
+  readTaskRecord,
+  releaseWorkspaceLock,
+  updateLockPid,
+  validateTaskId,
+  writeTaskRecord,
+} from './workspace-manager.mjs';
+
+const RETRY_EXEMPT = new Set(['auth_required', 'rate_limited']);
+
+function resolvePromptText(order, orderFilePath, allowedPromptRoots) {
+  if (order.prompt_file) {
+    const abs = path.isAbsolute(order.prompt_file)
+      ? order.prompt_file
+      : path.resolve(path.dirname(orderFilePath), order.prompt_file);
+    const verifiedPath = assertAllowedPromptFile(abs, allowedPromptRoots);
+    return fs.readFileSync(verifiedPath, 'utf8');
+  }
+  if (typeof order.prompt === 'string' && order.prompt.length > 0) {
+    return order.prompt;
+  }
+  throw new Error('Work order must provide prompt_file or prompt');
+}
+
+function assertExistingTaskCompatible(existing, order, project) {
+  if (existing.project_id !== project.project_id) {
+    throw new Error(
+      `Task '${order.task_id}' belongs to project '${existing.project_id}', cannot use in '${project.project_id}'`
+    );
+  }
+  if (existing.mode !== order.mode) {
+    throw new Error(`Task '${order.task_id}' mode mismatch: '${existing.mode}' !== '${order.mode}'`);
+  }
+  if (existing.base_commit !== order.base_commit) {
+    throw new Error(`Task '${order.task_id}' base_commit mismatch: '${existing.base_commit}' !== '${order.base_commit}'`);
+  }
+}
+
+export function progressFilePath(stateDir, taskId) {
+  validateTaskId(taskId);
+  return path.join(stateDir, 'tasks', `${taskId}.progress.json`);
+}
+
+export function readLiveProgress(stateDir, taskId) {
+  const p = progressFilePath(stateDir, taskId);
+  if (!fs.existsSync(p)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, onProgress = null }) {
+  const absOrder = path.resolve(orderFilePath);
+  const order = JSON.parse(fs.readFileSync(absOrder, 'utf8'));
+  validateTaskId(order.task_id);
+
+  const project = resolveProject(order.project_id, order.mode, projectsConfig, order.allowed_changes, runtime);
+  const stateDir = runtime.state_dir;
+
+  const lockRes = acquireWorkspaceLock(stateDir, project.project_id, order.task_id, 'run');
+  if (!lockRes.acquired) {
+    return {
+      idempotent: false,
+      busy: true,
+      reconcile_required: lockRes.reconcile_required,
+      holder: lockRes.holder,
+    };
+  }
+
+  const runToken = lockRes.run_token;
+  let statusToSet = 'running';
+  let workspaceDir = null;
+  let retryCount = 0;
+  let baseRecord = null;
+
+  try {
+    const existing = readTaskRecord(stateDir, order.task_id);
+    if (existing) {
+      assertExistingTaskCompatible(existing, order, project);
+      if (!order.rework) {
+        return { idempotent: true, busy: false, record: existing };
+      }
+      if (existing.status === 'applied') {
+        throw new Error(`Task '${order.task_id}' is already applied and cannot be reworked`);
+      }
+      if (existing.status === 'unknown_needs_reconcile') {
+        throw new Error(`Task '${order.task_id}' is in unknown_needs_reconcile; run unlock --force-reconciled first`);
+      }
+    }
+
+    const maxCodeRetries = existing?.max_code_retries ?? (Number.isInteger(order.max_code_retries) ? order.max_code_retries : 2);
+    retryCount = existing ? Number(existing.retry_count || 0) : 0;
+    const willConsumeRetry = Boolean(existing && order.rework && !RETRY_EXEMPT.has(existing.status));
+    if (willConsumeRetry && retryCount >= maxCodeRetries) {
+      throw new Error(`Task '${order.task_id}' exhausted max_code_retries (${maxCodeRetries})`);
+    }
+
+    const promptText = resolvePromptText(order, absOrder, project.allowed_prompt_roots);
+    const reuseExisting = Boolean(existing && order.rework && (order.mode === 'implement' || Boolean(order.session_id)));
+    const attemptNum = existing ? Number(existing.attempt_count || 1) + 1 : 1;
+    const attemptSuffix = order.mode === 'review' && attemptNum > 1 ? `-r${attemptNum}` : '';
+
+    const ws = prepareWorkspace({
+      gitExe: runtime.git_exe,
+      projectRoot: project.root_path,
+      stateDir,
+      taskId: order.task_id,
+      mode: order.mode,
+      baseCommit: order.base_commit,
+      reuseExisting,
+      existingWorkspaceDir: existing?.workspace_dir,
+      attemptSuffix,
+      allowDirtyTarget: order.mode === 'review' || Boolean(order.allow_dirty_target),
+    });
+    workspaceDir = ws.workspace_dir;
+
+    if (willConsumeRetry) {
+      retryCount += 1;
+    }
+
+    baseRecord = {
+      task_id: order.task_id,
+      order_version: order.order_version || 1,
+      project_id: project.project_id,
+      mode: order.mode,
+      base_commit: ws.base_commit,
+      workspace_dir: workspaceDir,
+      codex_cli_version: runtime.codex_cli_version || null,
+      status: 'running',
+      retry_count: retryCount,
+      max_code_retries: maxCodeRetries,
+      attempt_count: attemptNum,
+      session_id: order.session_id || existing?.session_id || null,
+      candidate_ref: null,
+      audit: null,
+      verify: null,
+      started_at: new Date().toISOString(),
+    };
+    writeTaskRecord(stateDir, baseRecord);
+
+    let lastDiskWrite = 0;
+    const progressPath = progressFilePath(stateDir, order.task_id);
+    const handleProgress = (info) => {
+      const now = Date.now();
+      if (now - lastDiskWrite >= 1500) {
+        lastDiskWrite = now;
+        try {
+          atomicWriteJson(progressPath, { ...info, updated_at: new Date().toISOString() });
+        } catch {
+          // Non-fatal progress persistence error
+        }
+      }
+      if (onProgress) {
+        try {
+          onProgress(info);
+        } catch {
+          // Non-fatal caller progress hook
+        }
+      }
+    };
+
+    const runRes = await runCodex({
+      runtime,
+      order: { ...order, base_commit: ws.base_commit, allowed_changes: project.normalized_changes },
+      sandboxMode: project.sandbox_mode,
+      workspaceDir,
+      promptText,
+      prevRecord: existing,
+      onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
+      onProgress: handleProgress,
+    });
+
+    const latestAfterRun = readTaskRecord(stateDir, order.task_id);
+    if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
+      statusToSet = latestAfterRun.status;
+      return { idempotent: false, busy: false, record: latestAfterRun };
+    }
+
+    statusToSet = runRes.status;
+    let audit = null;
+    let verify = null;
+    let candidateRef = null;
+
+    if (runRes.status === 'succeeded_pending_verify') {
+      if (order.mode === 'review') {
+        statusToSet = 'verified_ready_to_apply';
+      } else {
+        audit = auditWorkspace({
+          gitExe: runtime.git_exe,
+          workspaceDir,
+          order: { ...order, base_commit: ws.base_commit, allowed_changes: project.normalized_changes },
+        });
+        if (!audit.passed) {
+          statusToSet = 'verify_failed';
+        } else {
+          verify = await runVerifyCommands({
+            workspaceDir,
+            projectRoot: project.root_path,
+            sharedReadonlyDirs: project.shared_readonly_dirs,
+            verifyCommands: order.verify_commands || [],
+            allowedCommandBins: project.allowed_command_bins,
+            allowEmptyVerify: Boolean(order.allow_empty_verify),
+          });
+          if (verify.passed) {
+            candidateRef = computeAllowlistDigest(workspaceDir, audit.changes);
+            statusToSet = 'verified_ready_to_apply';
+          } else {
+            statusToSet = 'verify_failed';
+          }
+        }
+      }
+    }
+
+    const finalRecord = {
+      ...baseRecord,
+      status: statusToSet,
+      session_id: runRes.session_id || baseRecord.session_id,
+      exit_code: runRes.exit_code,
+      duration_ms: runRes.duration_ms,
+      finished_at: runRes.finished_at,
+      usage: runRes.usage,
+      mcp_tool_calls: runRes.mcp_tool_calls,
+      command_executions: runRes.command_executions,
+      error_summary: runRes.error_summary,
+      final_text: runRes.final_text,
+      candidate_ref: candidateRef,
+      audit,
+      verify,
+      order_snapshot: {
+        base_commit: ws.base_commit,
+        allowed_changes: project.normalized_changes,
+        verify_commands: order.verify_commands || [],
+        allow_empty_verify: Boolean(order.allow_empty_verify),
+      },
+    };
+    writeTaskRecord(stateDir, finalRecord);
+    return { idempotent: false, busy: false, record: finalRecord };
+  } catch (err) {
+    if (baseRecord) {
+      const failedRec = {
+        ...baseRecord,
+        status: 'failed',
+        error_summary: String(err?.message || err),
+        finished_at: new Date().toISOString(),
+      };
+      writeTaskRecord(stateDir, failedRec);
+    }
+    statusToSet = 'failed';
+    throw err;
+  } finally {
+    try {
+      const pf = progressFilePath(stateDir, order.task_id);
+      if (fs.existsSync(pf)) fs.unlinkSync(pf);
+    } catch {
+      // Ignore cleanup error
+    }
+    if (statusToSet !== 'unknown_needs_reconcile') {
+      releaseWorkspaceLock(stateDir, project.project_id, order.task_id, runToken);
+    }
+  }
+}
+
+export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
+  validateTaskId(taskId);
+  const stateDir = runtime.state_dir;
+  const pre = readTaskRecord(stateDir, taskId);
+  if (!pre) throw new Error(`Task not found: ${taskId}`);
+  const project = resolveProject(pre.project_id, 'implement', projectsConfig, null, runtime);
+
+  const lockRes = acquireWorkspaceLock(stateDir, project.project_id, taskId, 'verify');
+  if (!lockRes.acquired) {
+    return { busy: true, reconcile_required: lockRes.reconcile_required, holder: lockRes.holder };
+  }
+  try {
+    const rec = readTaskRecord(stateDir, taskId);
+    if (!rec || rec.mode !== 'implement') {
+      throw new Error(`Only 'implement' tasks can be verified (got mode='${rec?.mode}')`);
+    }
+    if (rec.status === 'applied' || rec.status === 'unknown_needs_reconcile') {
+      throw new Error(`Cannot verify task in status '${rec.status}'`);
+    }
+    const order = {
+      task_id: rec.task_id,
+      base_commit: rec.base_commit,
+      allowed_changes: rec.order_snapshot.allowed_changes,
+      verify_commands: rec.order_snapshot.verify_commands,
+      allow_empty_verify: rec.order_snapshot.allow_empty_verify,
+    };
+    const audit = auditWorkspace({ gitExe: runtime.git_exe, workspaceDir: rec.workspace_dir, order });
+    const verify = audit.passed
+      ? await runVerifyCommands({
+          workspaceDir: rec.workspace_dir,
+          projectRoot: project.root_path,
+          sharedReadonlyDirs: project.shared_readonly_dirs,
+          verifyCommands: order.verify_commands,
+          allowedCommandBins: project.allowed_command_bins,
+          allowEmptyVerify: order.allow_empty_verify,
+        })
+      : { passed: false, results: [] };
+    rec.audit = audit;
+    rec.verify = verify;
+    if (audit.passed && verify.passed) {
+      rec.candidate_ref = computeAllowlistDigest(rec.workspace_dir, audit.changes);
+      rec.status = 'verified_ready_to_apply';
+    } else {
+      rec.candidate_ref = null;
+      rec.status = 'verify_failed';
+    }
+    writeTaskRecord(stateDir, rec);
+    return { busy: false, record: rec };
+  } finally {
+    releaseWorkspaceLock(stateDir, project.project_id, taskId, lockRes.run_token);
+  }
+}
+
+export function executeApplyTask(taskId, { runtime, projectsConfig }) {
+  validateTaskId(taskId);
+  const stateDir = runtime.state_dir;
+  const pre = readTaskRecord(stateDir, taskId);
+  if (!pre) throw new Error(`Task not found: ${taskId}`);
+  const project = resolveProject(pre.project_id, 'implement', projectsConfig, null, runtime);
+
+  const lockRes = acquireWorkspaceLock(stateDir, project.project_id, taskId, 'apply');
+  if (!lockRes.acquired) {
+    return { busy: true, reconcile_required: lockRes.reconcile_required, holder: lockRes.holder };
+  }
+  try {
+    const rec = readTaskRecord(stateDir, taskId);
+    if (!rec || rec.mode !== 'implement') {
+      throw new Error(`Only 'implement' tasks can be applied (got mode='${rec?.mode}')`);
+    }
+    const applied = applyVerifiedChanges({
+      gitExe: runtime.git_exe,
+      projectRoot: project.root_path,
+      workspaceDir: rec.workspace_dir,
+      order: { task_id: rec.task_id, base_commit: rec.base_commit },
+      record: rec,
+    });
+    rec.status = 'applied';
+    rec.applied_at = new Date().toISOString();
+    rec.applied_result = applied;
+    writeTaskRecord(stateDir, rec);
+    return { busy: false, applied, record: rec };
+  } finally {
+    releaseWorkspaceLock(stateDir, project.project_id, taskId, lockRes.run_token);
+  }
+}
+
+export async function executeIntegrateProject(projectId, specPath, { runtime, projectsConfig }) {
+  const project = resolveProject(projectId, 'integrate', projectsConfig, null, runtime);
+  const stateDir = runtime.state_dir;
+  const lockTaskId = `integrate-${Date.now()}`;
+  const lockRes = acquireWorkspaceLock(stateDir, project.project_id, lockTaskId, 'integrate');
+  if (!lockRes.acquired) {
+    return { busy: true, reconcile_required: lockRes.reconcile_required, holder: lockRes.holder };
+  }
+  try {
+    const spec = JSON.parse(fs.readFileSync(path.resolve(specPath), 'utf8'));
+    const report = await runIntegrationGate({
+      gitExe: runtime.git_exe,
+      projectRoot: project.root_path,
+      integrationCases: spec.integration_cases,
+      allowedCommandBins: project.allowed_command_bins,
+      sharedReadonlyDirs: project.shared_readonly_dirs,
+    });
+    const confirm = confirmDelivery({
+      gitExe: runtime.git_exe,
+      projectRoot: project.root_path,
+      integrationReport: report,
+      skipDirs: project.shared_readonly_dirs,
+    });
+    const outPath = path.join(stateDir, 'integrations', `${project.project_id}-${Date.now()}.json`);
+    atomicWriteJson(outPath, { report, confirm });
+    return { busy: false, report, confirm, saved_to: outPath };
+  } finally {
+    releaseWorkspaceLock(stateDir, project.project_id, lockTaskId, lockRes.run_token);
+  }
+}
+
+export function executeCancelTask(taskId, { runtime }) {
+  validateTaskId(taskId);
+  const stateDir = runtime.state_dir;
+  const rec = readTaskRecord(stateDir, taskId);
+  if (!rec) throw new Error(`Task not found: ${taskId}`);
+  if (rec.status === 'unknown_needs_reconcile') {
+    throw new Error(`Task '${taskId}' is in unknown_needs_reconcile; inspect site and run unlock --force-reconciled`);
+  }
+
+  const holder = readLockHolder(stateDir, rec.project_id);
+  if (!holder) {
+    return { cancelled: false, reason: 'not_locked', record: rec };
+  }
+  if (holder.corrupt) {
+    throw new Error(`Project '${rec.project_id}' lock file is corrupt; inspect and run unlock --force-reconciled`);
+  }
+  if (holder.task_id !== rec.task_id) {
+    throw new Error(`Project '${rec.project_id}' lock is held by '${holder.task_id}', not '${rec.task_id}'`);
+  }
+
+  let killOk = true;
+  if (holder.codex_pid && isPidAlive(holder.codex_pid)) {
+    const k = killProcessTree(holder.codex_pid);
+    killOk = k.ok;
+  }
+
+  if (!killOk || isPidAlive(holder.codex_pid)) {
+    rec.status = 'unknown_needs_reconcile';
+    rec.error_summary = 'Cancel failed to confirm process tree exit';
+    rec.updated_at = new Date().toISOString();
+    writeTaskRecord(stateDir, rec);
+    return { cancelled: false, reason: 'process_tree_still_alive', record: rec };
+  }
+
+  rec.status = 'cancelled';
+  rec.cancelled_at = new Date().toISOString();
+  writeTaskRecord(stateDir, rec);
+  const lp = lockFilePath(stateDir, rec.project_id);
+  if (fs.existsSync(lp)) fs.unlinkSync(lp);
+  return { cancelled: true, record: rec };
+}
+
+export function executeStatusTask(taskId, { runtime }) {
+  validateTaskId(taskId);
+  const rec = readTaskRecord(runtime.state_dir, taskId);
+  if (!rec) throw new Error(`Task not found: ${taskId}`);
+  const liveProgress = readLiveProgress(runtime.state_dir, taskId);
+  return liveProgress ? { record: rec, live_progress: liveProgress } : { record: rec };
+}
+
+export function executeCleanup(opts = {}, { runtime, projectsConfig }) {
+  return cleanupWorkspaces({
+    gitExe: runtime.git_exe,
+    stateDir: runtime.state_dir,
+    projectsConfig,
+    projectId: opts.projectId || null,
+    taskId: opts.taskId || null,
+    includeFailed: Boolean(opts.includeFailed),
+    dryRun: Boolean(opts.dryRun),
+  });
+}
+
+export function executeDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, pluginBaseDir = null }) {
+  return runDoctor({ runtime, projectsConfig, repoRoot, pluginBaseDir });
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const cmd = argv[0];
+  const runtime = loadRuntimeConfig();
+  const projectsConfig = loadProjectsConfig();
+  const stateDir = runtime.state_dir;
+
+  const print = (obj, exitCode = 0) => {
+    process.stdout.write(`${JSON.stringify(obj, null, 2)}\n`);
+    process.exitCode = exitCode;
+  };
+
+  try {
+    if (cmd === 'run' && argv[1]) {
+      const res = await executeRunOrder(argv[1], { runtime, projectsConfig });
+      const ok = !res.busy && ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
+      return print(res, ok ? 0 : 1);
+    }
+
+    if (cmd === 'verify' && argv[1]) {
+      const res = await executeVerifyTask(argv[1], { runtime, projectsConfig });
+      const ok = !res.busy && res.record?.status === 'verified_ready_to_apply';
+      return print(res, ok ? 0 : 1);
+    }
+
+    if (cmd === 'apply' && argv[1]) {
+      const res = executeApplyTask(argv[1], { runtime, projectsConfig });
+      return print(res, res.busy ? 1 : 0);
+    }
+
+    if (cmd === 'integrate' && argv[1] && argv[2]) {
+      const res = await executeIntegrateProject(argv[1], argv[2], { runtime, projectsConfig });
+      return print(res, !res.busy && res.confirm?.confirmed ? 0 : 1);
+    }
+
+    if (cmd === 'status' && argv[1]) {
+      return print(executeStatusTask(argv[1], { runtime }), 0);
+    }
+
+    if (cmd === 'cancel' && argv[1]) {
+      const res = executeCancelTask(argv[1], { runtime });
+      return print(res, res.cancelled ? 0 : 1);
+    }
+
+    if (cmd === 'unlock' && argv[1] && argv.includes('--force-reconciled')) {
+      const res = forceUnlockWorkspace(stateDir, argv[1]);
+      return print(res, res.unlocked ? 0 : 1);
+    }
+
+    if (cmd === 'cleanup') {
+      const opts = {
+        includeFailed: argv.includes('--include-failed'),
+        dryRun: argv.includes('--dry-run'),
+      };
+      for (let i = 1; i < argv.length; i++) {
+        if (argv[i] === '--project' && argv[i + 1]) opts.projectId = argv[++i];
+        else if (argv[i] === '--task' && argv[i + 1]) opts.taskId = argv[++i];
+      }
+      return print(executeCleanup(opts, { runtime, projectsConfig }), 0);
+    }
+
+    if (cmd === 'doctor') {
+      const res = executeDoctor({ runtime, projectsConfig });
+      return print(res, res.health === 'fail' ? 1 : 0);
+    }
+
+    return print({ error: 'Usage: cli.mjs <run|verify|apply|integrate|status|cancel|unlock|cleanup|doctor> ...' }, 1);
+  } catch (err) {
+    return print({ error: String(err?.message || err) }, 1);
+  }
+}
+
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) {
+  main();
+}

@@ -1,0 +1,11 @@
+{
+  "name": "codex-orchestrator",
+  "displayName": "Codex Orchestrator",
+  "version": "1.0.0",
+  "description": "Safely orchestrate ChatGPT Plus / OpenAI Codex CLI from Antigravity for blind adversarial design reviews, isolated module implementation, allowlist verification, and cross-module integration gates.",
+  "suggestedPrompts": [
+    "Have Codex review our current architecture draft blindly in read-only mode",
+    "Implement the next approved module via Codex in an isolated worktree and verify it",
+    "Run the cross-module integration gate on the current candidate before delivery"
+  ]
+}
