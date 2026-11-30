@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { assertDirRealNoLinks, normalizeRelPath } from '../src/path-guard.mjs';
-import { DEFAULT_AUTH, DEFAULT_PROFILES, DEFAULT_QUOTA } from '../src/policy.mjs';
+import { DEFAULT_AUTH, DEFAULT_MODEL_ALIASES, DEFAULT_PROFILES, DEFAULT_QUOTA } from '../src/policy.mjs';
 import { atomicWriteJson, validateTaskId } from '../src/workspace-manager.mjs';
 
 function runDirect(cmd, args, opts = {}) {
@@ -194,7 +194,29 @@ export function installPlugin({ nodeExe, repoRoot = ORCH_ROOT, pluginBaseDir = n
   return { plugin_dir: targetDir, adapter_js: adapterPath };
 }
 
-export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null } = {}) {
+function isUnmodifiedV11Profiles(profiles) {
+  if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) return false;
+  const keys = Object.keys(profiles).sort();
+  if (keys.length !== 3 || keys[0] !== 'deep' || keys[1] !== 'light' || keys[2] !== 'standard') {
+    return false;
+  }
+  return (
+    profiles.light?.model === null &&
+    profiles.light?.reasoning_effort === 'medium' &&
+    profiles.light?.timeouts_sec?.review === 180 &&
+    profiles.light?.timeouts_sec?.implement === 300 &&
+    profiles.standard?.model === null &&
+    profiles.standard?.reasoning_effort === 'high' &&
+    profiles.standard?.timeouts_sec?.review === 300 &&
+    profiles.standard?.timeouts_sec?.implement === 600 &&
+    profiles.deep?.model === null &&
+    profiles.deep?.reasoning_effort === 'xhigh' &&
+    profiles.deep?.timeouts_sec?.review === 480 &&
+    profiles.deep?.timeouts_sec?.implement === 900
+  );
+}
+
+export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetProfiles = false } = {}) {
   const nodeExe = fs.realpathSync(process.execPath);
   const gitExe = detectGitExe();
   if (!gitExe) {
@@ -220,6 +242,9 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null } = {}) {
     }
   }
 
+  const useDefaultProfiles =
+    resetProfiles || !prevRuntime.profiles || isUnmodifiedV11Profiles(prevRuntime.profiles);
+
   const runtimeCfg = {
     node_exe: nodeExe,
     git_exe: gitExe,
@@ -229,7 +254,11 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null } = {}) {
     default_reasoning_effort: prevRuntime.default_reasoning_effort || 'xhigh',
     default_reasoning_summary: prevRuntime.default_reasoning_summary || 'detailed',
     default_timeouts_sec: prevRuntime.default_timeouts_sec || { review: 300, implement: 900 },
-    profiles: prevRuntime.profiles || DEFAULT_PROFILES,
+    profiles: useDefaultProfiles ? DEFAULT_PROFILES : prevRuntime.profiles,
+    model_aliases: {
+      ...DEFAULT_MODEL_ALIASES,
+      ...(prevRuntime.model_aliases && typeof prevRuntime.model_aliases === 'object' ? prevRuntime.model_aliases : {}),
+    },
     auth: {
       primary: prevRuntime.auth?.primary || DEFAULT_AUTH.primary,
       allow_api_key_fallback: prevRuntime.auth?.allow_api_key_fallback ?? DEFAULT_AUTH.allow_api_key_fallback,
@@ -281,8 +310,8 @@ function main() {
   const argv = process.argv.slice(2);
   const sub = argv[0];
 
-  if (!sub || sub === 'init') {
-    const summary = initSetup();
+  if (!sub || sub === 'init' || sub === '--reset-profiles') {
+    const summary = initSetup({ resetProfiles: argv.includes('--reset-profiles') });
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     return;
   }

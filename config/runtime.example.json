@@ -12,25 +12,25 @@
   },
   "profiles": {
     "light": {
-      "model": null,
-      "reasoning_effort": "medium",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "high",
       "reasoning_summary": "concise",
       "timeouts_sec": {
-        "review": 180,
-        "implement": 300
+        "review": 240,
+        "implement": 420
       }
     },
     "standard": {
-      "model": null,
-      "reasoning_effort": "high",
+      "model": "gpt-6.2-sol",
+      "reasoning_effort": "xhigh",
       "reasoning_summary": "detailed",
       "timeouts_sec": {
-        "review": 300,
-        "implement": 600
+        "review": 360,
+        "implement": 720
       }
     },
     "deep": {
-      "model": null,
+      "model": "gpt-6.2-astra",
       "reasoning_effort": "xhigh",
       "reasoning_summary": "detailed",
       "timeouts_sec": {
@@ -38,6 +38,14 @@
         "implement": 900
       }
     }
+  },
+  "model_aliases": {
+    "sol": "gpt-6.2-sol",
+    "astra": "gpt-6.2-astra",
+    "terra": "gpt-6.1-terra",
+    "luna": "gpt-6-luna",
+    "sol-6.2": "gpt-6.2-sol",
+    "astra-6.2": "gpt-6.2-astra"
   },
   "auth": {
     "primary": "chatgpt",

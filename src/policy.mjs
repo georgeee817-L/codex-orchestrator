@@ -1,26 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  assertValidEffort,
+  BLOCKED_EFFORTS,
+  DEFAULT_MODEL_ALIASES,
+  normalizeModelAliases,
+  resolveModelAlias,
+  VALID_EFFORTS,
+  validateModelSlug,
+} from './models.mjs';
 import { atomicWriteJson } from './workspace-manager.mjs';
 
-export const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+export {
+  assertValidEffort,
+  BLOCKED_EFFORTS,
+  DEFAULT_MODEL_ALIASES,
+  normalizeModelAliases,
+  resolveModelAlias,
+  VALID_EFFORTS,
+  validateModelSlug,
+};
+
 export const VALID_AUTH_PRIMARIES = new Set(['chatgpt', 'api_key']);
 export const VALID_AUTH_MODES = new Set(['auto', 'chatgpt', 'api_key']);
 
 export const DEFAULT_PROFILES = Object.freeze({
   light: Object.freeze({
-    model: null,
-    reasoning_effort: 'medium',
+    model: 'gpt-6.2-sol',
+    reasoning_effort: 'high',
     reasoning_summary: 'concise',
-    timeouts_sec: Object.freeze({ review: 180, implement: 300 }),
+    timeouts_sec: Object.freeze({ review: 240, implement: 420 }),
   }),
   standard: Object.freeze({
-    model: null,
-    reasoning_effort: 'high',
+    model: 'gpt-6.2-sol',
+    reasoning_effort: 'xhigh',
     reasoning_summary: 'detailed',
-    timeouts_sec: Object.freeze({ review: 300, implement: 600 }),
+    timeouts_sec: Object.freeze({ review: 360, implement: 720 }),
   }),
   deep: Object.freeze({
-    model: null,
+    model: 'gpt-6.2-astra',
     reasoning_effort: 'xhigh',
     reasoning_summary: 'detailed',
     timeouts_sec: Object.freeze({ review: 480, implement: 900 }),
@@ -60,6 +78,7 @@ function cloneDefaultProfiles() {
  * Normalize and validate runtime policy fields (profiles, auth, quota) with safe defaults.
  */
 export function normalizeRuntimePolicy(cfg = {}) {
+  const modelAliases = normalizeModelAliases(cfg?.model_aliases);
   const profiles = cloneDefaultProfiles();
   if (cfg?.profiles && typeof cfg.profiles === 'object' && !Array.isArray(cfg.profiles)) {
     for (const [name, raw] of Object.entries(cfg.profiles)) {
@@ -73,13 +92,13 @@ export function normalizeRuntimePolicy(cfg = {}) {
         timeouts_sec: { review: 300, implement: 600 },
       };
       const effort = raw.reasoning_effort !== undefined && raw.reasoning_effort !== null
-        ? String(raw.reasoning_effort)
+        ? assertValidEffort(raw.reasoning_effort, `profile '${name}'`)
         : base.reasoning_effort;
-      if (!VALID_EFFORTS.has(effort)) {
-        throw new Error(`Invalid reasoning_effort '${effort}' in profile '${name}'`);
-      }
+      const model = raw.model !== undefined
+        ? resolveModelAlias(raw.model, modelAliases)
+        : base.model;
       profiles[name] = {
-        model: raw.model !== undefined ? (raw.model ? String(raw.model) : null) : base.model,
+        model,
         reasoning_effort: effort,
         reasoning_summary: raw.reasoning_summary !== undefined && raw.reasoning_summary !== null
           ? String(raw.reasoning_summary)
@@ -121,6 +140,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
 
   return {
     profiles,
+    model_aliases: modelAliases,
     auth: {
       primary,
       allow_api_key_fallback: allowFallback,
@@ -150,16 +170,13 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
   }
 
   const model = order.model !== undefined && order.model !== null && String(order.model).trim() !== ''
-    ? String(order.model)
+    ? resolveModelAlias(order.model, policy.model_aliases)
     : (selectedProfile?.model ?? null);
 
-  const reasoningEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
-    ? String(order.reasoning_effort)
+  const rawEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
+    ? order.reasoning_effort
     : (selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'xhigh');
-
-  if (!VALID_EFFORTS.has(reasoningEffort)) {
-    throw new Error(`Invalid reasoning_effort '${reasoningEffort}'`);
-  }
+  const reasoningEffort = assertValidEffort(rawEffort);
 
   const reasoningSummary = order.reasoning_summary !== undefined && order.reasoning_summary !== null
     ? String(order.reasoning_summary)
@@ -391,6 +408,8 @@ export function recordRunOutcome(stateDir, entry, runtime = null, nowMs = Date.n
     at: atIso,
     mode: entry.mode || null,
     profile: entry.profile || null,
+    model: entry.model || null,
+    reasoning_effort: entry.reasoning_effort || null,
     auth_method: entry.auth_method || 'chatgpt',
     status: entry.status || 'unknown',
     duration_ms: Number.isFinite(Number(entry.duration_ms)) ? Number(entry.duration_ms) : null,

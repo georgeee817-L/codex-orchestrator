@@ -1,6 +1,6 @@
 {
   "name": "codex-orchestrator",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "private": true,
   "description": "Zero-dependency orchestrator & Antigravity Plugin to drive OpenAI Codex CLI (ChatGPT Plus) safely with isolated worktrees, allowlist verification, and cross-module integration gates.",
@@ -9,6 +9,7 @@
     "setup": "node scripts/setup.mjs",
     "register": "node scripts/setup.mjs register",
     "doctor": "node scripts/setup.mjs doctor",
+    "models": "node src/cli.mjs models",
     "cleanup": "node src/cli.mjs cleanup",
     "mcp": "node src/mcp-adapter.mjs",
     "test": "node --test tests/*.test.mjs"

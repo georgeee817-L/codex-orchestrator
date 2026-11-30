@@ -6,6 +6,11 @@ import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
 import { confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
 import {
+  BLOCKED_EFFORTS,
+  discoverCodexModels,
+  VALID_EFFORTS,
+} from './models.mjs';
+import {
   clearQuotaCooldown,
   getQuotaStatus,
   normalizeRuntimePolicy,
@@ -37,7 +42,7 @@ import {
   writeTaskRecord,
 } from './workspace-manager.mjs';
 
-const RETRY_EXEMPT = new Set(['auth_required', 'rate_limited']);
+const RETRY_EXEMPT = new Set(['auth_required', 'rate_limited', 'model_unsupported']);
 
 function resolvePromptText(order, orderFilePath, allowedPromptRoots) {
   if (order.prompt_file) {
@@ -248,6 +253,8 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         task_id: order.task_id,
         mode: order.mode,
         profile: resolvedProfile.profile,
+        model: resolvedProfile.model,
+        reasoning_effort: resolvedProfile.reasoning_effort,
         auth_method: auth.method,
         status: runRes.status,
         duration_ms: runRes.duration_ms,
@@ -307,6 +314,8 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
           task_id: order.task_id,
           mode: order.mode,
           profile: resolvedProfile.profile,
+          model: resolvedProfile.model,
+          reasoning_effort: resolvedProfile.reasoning_effort,
           auth_method: fallbackAuth.method,
           status: runRes.status,
           duration_ms: runRes.duration_ms,
@@ -589,6 +598,18 @@ export function executeDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, p
   return runDoctor({ runtime, projectsConfig, repoRoot, pluginBaseDir });
 }
 
+export function executeListModels({ includeHidden = false, bundledOnly = false } = {}, { runtime }) {
+  const policy = normalizeRuntimePolicy(runtime);
+  const catalog = discoverCodexModels({ runtime, includeHidden, bundledOnly });
+  return {
+    ...catalog,
+    profiles: policy.profiles,
+    model_aliases: policy.model_aliases,
+    allowed_reasoning_efforts: Array.from(VALID_EFFORTS),
+    blocked_reasoning_efforts: Array.from(BLOCKED_EFFORTS),
+  };
+}
+
 export function executeQuotaStatus({ reset = false } = {}, { runtime }) {
   const policy = normalizeRuntimePolicy(runtime);
   const quota = reset ? clearQuotaCooldown(runtime.state_dir) : getQuotaStatus(runtime.state_dir);
@@ -676,7 +697,15 @@ async function main() {
       return print(res, 0);
     }
 
-    return print({ error: 'Usage: cli.mjs <run|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota> ...' }, 1);
+    if (cmd === 'models') {
+      const res = executeListModels(
+        { includeHidden: argv.includes('--all'), bundledOnly: argv.includes('--bundled') },
+        { runtime }
+      );
+      return print(res, 0);
+    }
+
+    return print({ error: 'Usage: cli.mjs <run|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota|models> ...' }, 1);
   } catch (err) {
     return print({ error: String(err?.message || err) }, 1);
   }

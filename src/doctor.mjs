@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ORCH_ROOT } from './config.mjs';
+import { BLOCKED_EFFORTS, discoverCodexModels, VALID_EFFORTS } from './models.mjs';
 import { assertInsideRoot } from './path-guard.mjs';
 import { getQuotaStatus, normalizeRuntimePolicy } from './policy.mjs';
 import { resolveProject } from './registry.mjs';
@@ -144,6 +145,19 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
     );
   }
 
+  // Offline bundled model catalog check (fast, never blocks on network)
+  const fullCatalog = discoverCodexModels({ runtime, includeHidden: true, bundledOnly: true });
+  const visibleModels = fullCatalog.ok ? fullCatalog.models.filter((m) => m.visibility === 'list') : [];
+  if (fullCatalog.ok) {
+    const knownSlugs = new Set(fullCatalog.models.map((m) => m.slug));
+    for (const [profileName, p] of Object.entries(policy.profiles)) {
+      if (p.model && !knownSlugs.has(p.model)) {
+        bump('warn');
+        hints.push(`Profile '${profileName}' references model '${p.model}' which is not in the Codex bundled catalog.`);
+      }
+    }
+  }
+
   // Projects check
   const projects = [];
   for (const p of projectsConfig?.projects || []) {
@@ -200,6 +214,15 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
       api_key_env_present: apiKeyEnvPresent,
     },
     quota,
+    models: {
+      ok: fullCatalog.ok,
+      source: fullCatalog.source,
+      available_count: visibleModels.length,
+      visible_slugs: visibleModels.map((m) => m.slug),
+      allowed_reasoning_efforts: Array.from(VALID_EFFORTS),
+      blocked_reasoning_efforts: Array.from(BLOCKED_EFFORTS),
+      aliases: policy.model_aliases,
+    },
     profiles: Object.fromEntries(
       Object.entries(policy.profiles).map(([k, v]) => [
         k,

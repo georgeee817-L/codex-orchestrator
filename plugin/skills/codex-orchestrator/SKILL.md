@@ -10,25 +10,28 @@ Use the `codex-orchestrator` MCP tools (or `node src/cli.mjs`) to collaborate wi
 ## Core Tools
 
 1. `codex_list_projects` — check registered `project_id`s, root paths, allowed modes, whitelisted test binaries, and `shared_readonly_dirs`.
-2. `codex_review` — read-only GPT review (`--sandbox read-only`, supports `profile: "light" | "standard" | "deep"`, defaults to `xhigh`). Never modifies repository files.
-3. `codex_implement` — isolated `git worktree` implementation (`--sandbox workspace-write`, supports `profile`, `auth_mode`, `ignore_cooldown`), followed automatically by independent filesystem-vs-baseline audit and snapshot `verify_commands`.
-4. `codex_apply` — transactional allowlist-only patch application to the target repo (refuses drift, gitignored collisions, or unverified tasks).
-5. `codex_integrate` — runs real cross-module `integration_cases` on an isolated snapshot and verifies `candidate_digest`.
-6. `codex_status` / `codex_cancel` — inspect state (plus `live_progress` while running) or terminate an active Codex process tree cleanly.
-7. `codex_doctor` / `codex_cleanup` — run non-destructive health diagnostics (including auth/quota cooldown & 24h usage) or safely prune finished/applied worktrees (never touches `running` or `unknown_needs_reconcile`).
+2. `codex_list_models` — dynamically query available Codex CLI models (live account catalog with `--bundled` fallback), allowed reasoning efforts (up to `max`; `ultra` disabled), configured `profiles`, and `model_aliases`.
+3. `codex_review` — read-only GPT review (`--sandbox read-only`, supports `profile: "light" | "standard" | "deep"`, `model`, `reasoning_effort` up to `max`). Never modifies repository files.
+4. `codex_implement` — isolated `git worktree` implementation (`--sandbox workspace-write`, supports `profile`, `model`, `reasoning_effort`, `auth_mode`, `ignore_cooldown`), followed automatically by independent filesystem-vs-baseline audit and snapshot `verify_commands`.
+5. `codex_apply` — transactional allowlist-only patch application to the target repo (refuses drift, gitignored collisions, or unverified tasks).
+6. `codex_integrate` — runs real cross-module `integration_cases` on an isolated snapshot and verifies `candidate_digest`.
+7. `codex_status` / `codex_cancel` — inspect state (plus `live_progress` while running) or terminate an active Codex process tree cleanly.
+8. `codex_doctor` / `codex_cleanup` — run non-destructive health diagnostics (including model catalog, auth/quota cooldown & 24h usage) or safely prune finished/applied worktrees (never touches `running` or `unknown_needs_reconcile`).
 
 ## Pre-flight Capability Routing (Antigravity Controller)
 
 Before dispatching any `codex_review` or `codex_implement` call, Antigravity MUST perform a zero-cost pre-flight routing assessment (never burn an extra GPT call just to pick a profile):
 
-| Tier | Profile | Effort / Timeout | Use When |
+| Tier | Profile | Model / Effort / Timeout | Use When |
 | :--- | :--- | :--- | :--- |
 | **L0: Skip GPT** | — | — | Quick file lookups, doc/comment tweaks, deterministic <=10-line edits, or running local tests to diagnose trivial errors |
-| **L1: Light** | `profile: "light"` | `medium` / 180s–300s | Locked-contract routine modules, unit test additions, single-point `rework` fixes, lightweight code checks |
-| **L2: Standard** | `profile: "standard"` | `high` / 300s–600s | 2–4 file module implementations, normal design/code reviews, typical state machines & edge cases |
-| **L3: Deep** | `profile: "deep"` | `xhigh` / 480s–900s | **Stage 2 high-stakes blind reviews**, auth/permission/concurrency/rollback logic, red-team audits, root-cause investigations, Stage 5 final release sign-off |
+| **L1: Light** | `profile: "light"` | `gpt-6.2-sol` / `high` / 240s–420s | Locked-contract routine modules, unit test additions, single-point `rework` fixes, lightweight code checks |
+| **L2: Standard** | `profile: "standard"` | `gpt-6.2-sol` / `xhigh` / 360s–720s (500k ctx) | 2–4 file module implementations, normal design/code reviews, typical state machines & edge cases |
+| **L3: Deep** | `profile: "deep"` | `gpt-6.2-astra` / `xhigh` / 480s–900s (optional `reasoning_effort: "max"`) | **Stage 2 high-stakes blind reviews**, auth/permission/concurrency/rollback logic, red-team audits, root-cause investigations, Stage 5 final release sign-off |
 
-- **State the routing choice**: In a brief sentence before calling `codex_review` or `codex_implement`, explain which `profile` was chosen and why.
+- **Dynamic model selection & aliases**: Any valid Codex CLI model slug returned by `codex_list_models` (or configured alias such as `sol` -> `gpt-6.2-sol`, `astra` -> `gpt-6.2-astra`, `terra` -> `gpt-6.1-terra`, `luna` -> `gpt-6-luna`) can be passed explicitly via `model` to override a profile default (for example, switching from `gpt-6.2-sol` to `gpt-6.2-astra` or `gpt-6-luna`).
+- **Effort cap**: `reasoning_effort` supports `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. `ultra` is blocked by orchestrator policy to prevent automatic subagent delegation and unexpected quota burn.
+- **State the routing choice**: In a brief sentence before calling `codex_review` or `codex_implement`, explain which `profile` (and any explicit `model` / `reasoning_effort` override) was chosen and why.
 - **Tag module risk once in Stage 2**: On multi-module projects, ask GPT during the Stage 2 architecture review to tag each planned module's risk level (`high` / `medium` / `low`) so Stage 4 dispatches map directly (`high -> deep`, `medium -> standard`, `low -> light`) without extra planning calls.
 
 ## 5-Stage Engineering Loop
@@ -63,7 +66,7 @@ If a call returns `status === "rate_limited"` or `cooldown_blocked: true`:
 
 ## Guardrails & Quota Rules
 
-- **Never count auth/quota errors as code retries**: If `auth_required`, ask the user to run `codex login`.
+- **Never count auth/model/quota errors as code retries**: If `auth_required`, ask the user to run `codex login`. If `model_unsupported`, run `codex_list_models` and switch `model` / `profile` to a model supported by the active account.
 - **Never bypass project registration**: If a target repo is not in `codex_list_projects`, ask the user for approval first, then register it with `node scripts/setup.mjs register <project_id> <root_path> [--modes review,implement,integrate] [--bin <abs_exe>] [--shared-dep node_modules]`.
 - **Never execute unapproved commands**: `verify_commands` and `integration_cases` must reference absolute executable paths registered in the project's `allowed_command_bins`.
 - **Preserve failed/reconcile workspaces**: Never force-unlock `unknown_needs_reconcile` without inspecting the workspace and confirming no Codex child process remains alive.

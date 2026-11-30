@@ -1,9 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { assertValidEffort, validateModelSlug } from './models.mjs';
 import { isPidAlive } from './workspace-manager.mjs';
 
 const AUTH_ERR_RE = /(not logged in|login required|auth(?:entication)? (?:failed|expired|required)|invalid[_ ]token|token expired|\b401\b|unauthorized)/i;
 const RATE_ERR_RE = /(\b429\b|rate[_ -]?limit|too many requests|usage limit|quota exceeded|insufficient_quota)/i;
+const MODEL_ERR_RE = /(model (?:metadata for [^\n]+ )?(?:not found|is not supported|does not exist|is unavailable)|unsupported model|unknown model|invalid model)/i;
 
 const SAFE_ENV_KEYS = [
   'SystemRoot',
@@ -81,6 +83,7 @@ export function classifyFailure(combinedErrorText, exitCode, turnCompleted, turn
   }
   if (AUTH_ERR_RE.test(combinedErrorText)) return 'auth_required';
   if (RATE_ERR_RE.test(combinedErrorText)) return 'rate_limited';
+  if (MODEL_ERR_RE.test(combinedErrorText)) return 'model_unsupported';
   return 'failed';
 }
 
@@ -93,7 +96,7 @@ export function validateTimeoutSec(rawTimeout) {
 }
 
 export function buildCodexArgs({ runtime, order, sandboxMode, auth = null }) {
-  const effort = order.reasoning_effort || runtime.default_reasoning_effort || 'xhigh';
+  const effort = assertValidEffort(order.reasoning_effort || runtime.default_reasoning_effort || 'xhigh');
   const summary = order.reasoning_summary || runtime.default_reasoning_summary || 'detailed';
   const winSandbox = runtime.windows_sandbox || 'elevated';
   const forcedLogin = auth?.forced_login_method || 'chatgpt';
@@ -111,7 +114,7 @@ export function buildCodexArgs({ runtime, order, sandboxMode, auth = null }) {
     `forced_login_method="${forcedLogin}"`,
   ];
   if (order.model) {
-    commonFlags.push('-m', String(order.model));
+    commonFlags.push('-m', validateModelSlug(order.model));
   }
 
   if (order.session_id) {
