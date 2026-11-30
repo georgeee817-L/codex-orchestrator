@@ -4,6 +4,7 @@ import {
   assertValidEffort,
   BLOCKED_EFFORTS,
   DEFAULT_MODEL_ALIASES,
+  isAstraModel,
   isElevatedTier,
   normalizeModelAliases,
   resolveModelAlias,
@@ -16,6 +17,7 @@ export {
   assertValidEffort,
   BLOCKED_EFFORTS,
   DEFAULT_MODEL_ALIASES,
+  isAstraModel,
   isElevatedTier,
   normalizeModelAliases,
   resolveModelAlias,
@@ -56,12 +58,14 @@ export const DEFAULT_AUTH = Object.freeze({
 export const DEFAULT_QUOTA = Object.freeze({
   default_cooldown_sec: 900,
   require_elevated_approval: true,
+  max_deep_runs_24h: 4,
 });
 
 const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]*$/;
 const MIN_COOLDOWN_SEC = 60;
 const MAX_COOLDOWN_SEC = 21600;
-const MAX_RECENT_RUNS = 50;
+const MAX_DEEP_RUNS_LIMIT = 100;
+const MAX_RECENT_RUNS = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function cloneDefaultProfiles() {
@@ -143,6 +147,14 @@ export function normalizeRuntimePolicy(cfg = {}) {
   const requireElevatedApproval = rawQuota.require_elevated_approval !== undefined
     ? Boolean(rawQuota.require_elevated_approval)
     : DEFAULT_QUOTA.require_elevated_approval;
+  const maxDeepRuns24h = rawQuota.max_deep_runs_24h !== undefined && rawQuota.max_deep_runs_24h !== null
+    ? Number(rawQuota.max_deep_runs_24h)
+    : DEFAULT_QUOTA.max_deep_runs_24h;
+  if (!Number.isInteger(maxDeepRuns24h) || maxDeepRuns24h < 0 || maxDeepRuns24h > MAX_DEEP_RUNS_LIMIT) {
+    throw new Error(
+      `Invalid quota.max_deep_runs_24h '${rawQuota.max_deep_runs_24h}': must be an integer between 0 and ${MAX_DEEP_RUNS_LIMIT}`
+    );
+  }
 
   return {
     profiles,
@@ -155,6 +167,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
     quota: {
       default_cooldown_sec: cooldownSec,
       require_elevated_approval: requireElevatedApproval,
+      max_deep_runs_24h: maxDeepRuns24h,
     },
   };
 }
@@ -370,7 +383,10 @@ function computeQuotaStatusFromState(state, nowMs = Date.now()) {
   const cutoffMs = nowMs - DAY_MS;
   const totals24h = {
     runs: 0,
+    deep_runs: 0,
+    elevated_runs: 0,
     rate_limited_runs: 0,
+    by_profile: { light: 0, standard: 0, deep: 0, other: 0 },
     input_tokens: 0,
     cached_input_tokens: 0,
     output_tokens: 0,
@@ -380,6 +396,15 @@ function computeQuotaStatusFromState(state, nowMs = Date.now()) {
     const t = Date.parse(r?.at);
     if (!Number.isFinite(t) || t < cutoffMs) continue;
     totals24h.runs += 1;
+    const profKey = r.profile === 'light' || r.profile === 'standard' || r.profile === 'deep' ? r.profile : 'other';
+    totals24h.by_profile[profKey] += 1;
+    const isNonExecutingErr = r.status === 'auth_required' || r.status === 'model_unsupported';
+    if (!isNonExecutingErr && (r.profile === 'deep' || isAstraModel(r.model))) {
+      totals24h.deep_runs += 1;
+    }
+    if (!isNonExecutingErr && isElevatedTier({ model: r.model, reasoningEffort: r.reasoning_effort }).elevated) {
+      totals24h.elevated_runs += 1;
+    }
     if (r.status === 'rate_limited') totals24h.rate_limited_runs += 1;
     const u = r.usage;
     if (u && typeof u === 'object') {

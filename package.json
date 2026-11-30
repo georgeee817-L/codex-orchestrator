@@ -1,6 +1,6 @@
 {
   "name": "codex-orchestrator",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "type": "module",
   "private": true,
   "description": "Zero-dependency orchestrator & Antigravity Plugin to drive OpenAI Codex CLI (ChatGPT Plus) safely with isolated worktrees, allowlist verification, and cross-module integration gates.",

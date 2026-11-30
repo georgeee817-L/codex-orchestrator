@@ -135,6 +135,12 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
       `ChatGPT quota is in cooldown (${quota.cooldown_remaining_sec}s remaining). Use Antigravity Degraded Local Mode (Tier 2), wait, or run \`node src/cli.mjs quota --reset\` to clear early.`
     );
   }
+  if (policy.quota.max_deep_runs_24h > 0 && quota.totals_24h.deep_runs >= policy.quota.max_deep_runs_24h) {
+    bump('warn');
+    hints.push(
+      `24h autonomous deep/Astra budget reached (${quota.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h}). Prefer 'standard'/'light' (gpt-6.2-sol) or request user approval (approve_elevated=true).`
+    );
+  }
   if (policy.auth.primary === 'api_key' && !apiKeyEnvPresent) {
     bump('fail');
     hints.push(`auth.primary is 'api_key', but env var '${policy.auth.api_key_env_var}' is not set.`);

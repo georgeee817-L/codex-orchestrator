@@ -13,6 +13,7 @@ import {
 import {
   clearQuotaCooldown,
   getQuotaStatus,
+  isAstraModel,
   normalizeRuntimePolicy,
   recordRunOutcome,
   resolveAuthStrategy,
@@ -156,6 +157,33 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     }
 
     const quotaStatus = getQuotaStatus(stateDir);
+    const isDeepOrAstra = resolvedProfile.profile === 'deep' || isAstraModel(resolvedProfile.model);
+    if (
+      policy.quota.max_deep_runs_24h > 0 &&
+      isDeepOrAstra &&
+      quotaStatus.totals_24h.deep_runs >= policy.quota.max_deep_runs_24h &&
+      !order.approve_elevated
+    ) {
+      statusToSet = 'elevated_approval_required';
+      return {
+        idempotent: false,
+        busy: false,
+        elevated_approval_required: true,
+        deep_budget_exceeded: true,
+        quota: quotaStatus,
+        requested: {
+          profile: resolvedProfile.profile,
+          model: resolvedProfile.model,
+          reasoning_effort: resolvedProfile.reasoning_effort,
+          reason: `24h autonomous deep/Astra budget reached (${quotaStatus.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h})`,
+        },
+        approval_hint:
+          `24h autonomous deep/Astra quota budget reached (${quotaStatus.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h}). ` +
+          'Downgrade to profile="standard" (gpt-6.2-sol/high, 500k context) or profile="light" (gpt-6.2-sol/medium), ' +
+          'OR ask the user for explicit approval and re-dispatch with approve_elevated=true.',
+      };
+    }
+
     let auth = resolveAuthStrategy({ runtime, order, quotaStatus });
 
     if (auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
@@ -630,6 +658,7 @@ export function executeListModels({ includeHidden = false, bundledOnly = false }
     allowed_reasoning_efforts: Array.from(VALID_EFFORTS),
     blocked_reasoning_efforts: Array.from(BLOCKED_EFFORTS),
     require_elevated_approval: policy.quota.require_elevated_approval,
+    max_deep_runs_24h: policy.quota.max_deep_runs_24h,
     elevated_tiers: [
       "reasoning_effort='xhigh' (any model, e.g. gpt-6.2-sol or gpt-6.2-astra)",
       "reasoning_effort='max' (any model)",
@@ -644,6 +673,10 @@ export function executeQuotaStatus({ reset = false } = {}, { runtime }) {
   const apiKeyPresent = typeof rawKey === 'string' && rawKey.trim().length > 0;
   return {
     quota,
+    limits: {
+      max_deep_runs_24h: policy.quota.max_deep_runs_24h,
+      require_elevated_approval: policy.quota.require_elevated_approval,
+    },
     auth: {
       primary: policy.auth.primary,
       allow_api_key_fallback: policy.auth.allow_api_key_fallback,

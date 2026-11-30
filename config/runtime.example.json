@@ -54,7 +54,8 @@
   },
   "quota": {
     "default_cooldown_sec": 900,
-    "require_elevated_approval": true
+    "require_elevated_approval": true,
+    "max_deep_runs_24h": 4
   },
   "proxy_url": null,
   "state_dir": "<ABSOLUTE_PATH_TO_STATE_DIR>"

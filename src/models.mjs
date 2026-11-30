@@ -5,6 +5,14 @@ export const BLOCKED_EFFORTS = new Set(['ultra']);
 export const MODEL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,127}$/;
 const ALIAS_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const ELEVATED_EFFORTS = new Set(['xhigh', 'max']);
+const ASTRA_MODEL_RE = /(?:^|-)astra(?:$|-)/i;
+
+/**
+ * Return true when a model slug belongs to the high-quota Astra tier (e.g. gpt-6.2-astra).
+ */
+export function isAstraModel(model) {
+  return typeof model === 'string' && ASTRA_MODEL_RE.test(model.trim());
+}
 
 /**
  * Determine whether a resolved (model, reasoningEffort) pair exceeds the autonomous

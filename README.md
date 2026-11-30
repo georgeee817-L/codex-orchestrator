@@ -6,6 +6,8 @@ Instead of blindly trusting model self-reports or granting unrestricted disk acc
 
 ---
 
+See the [release history](CHANGELOG.md) and the [Windows pilot results](PILOT_REPORT.md).
+
 ## Architecture
 
 ```text
@@ -58,7 +60,7 @@ npm test
 ## Capability Profiles, Model Catalog, Quota Cooldown & Auth Fallback (v1.2)
 
 - **Dynamic Codex Model Catalog & Aliases (`codex_list_models` / `node src/cli.mjs models`)**: Queries `codex debug models` (with automatic `--bundled` fallback) so any model supported by your Codex CLI / ChatGPT account (`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, etc.) can be inspected and selected dynamically via `model` or shorthand `model_aliases` (`sol`, `astra`, `terra`, `luna`).
-- **GPT-6.2 Capability Routing Profiles & L4 Escalation Gate (`light` | `standard` | `deep` + `approve_elevated`)**: Autonomous profiles bind `light` (`gpt-6.2-sol`, `medium`), `standard` (`gpt-6.2-sol`, `high`), and `deep` (`gpt-6.2-astra`, `high`) in `config/runtime.json`. Higher-cost reasoning tiers (`xhigh` or `max` on any model, such as `gpt-6.2-sol/xhigh` or `gpt-6.2-astra/xhigh`) require Antigravity to request user approval first and pass `approve_elevated: true` (`--approve-elevated` on CLI). `ultra` remains hard-blocked by policy.
+- **GPT-6.2 Capability Routing Profiles, Strict `deep` Guard & L4 Escalation (`light` | `standard` | `deep` + `approve_elevated`)**: Follows a **Sol-First** policy: `light` (`gpt-6.2-sol`, `medium`) and `standard` (`gpt-6.2-sol`, `high`) handle routine and general architecture/module work, while `deep` (`gpt-6.2-astra`, `high`) is strictly restricted to high-blast-radius security/concurrency/rollback blind reviews or stubborn root-cause bugs and capped at `quota.max_deep_runs_24h` (default `4` per 24h). Higher-cost reasoning tiers (`xhigh` or `max` on any model) and `deep` runs beyond the 24h budget require explicit user approval via `approve_elevated: true` (`--approve-elevated` on CLI). `ultra` remains hard-blocked by policy.
 - **Quota Circuit Breaker & 24h Tracking**: `state/quota_state.json` tracks 24h token usage (including `model` and `reasoning_effort`) and arms a temporary ChatGPT cooldown when `429 / rate_limited` occurs (`cooldown_blocked: true` short-circuits repeat hits). Unsupported model errors return `model_unsupported` without consuming code retries. Inspect or clear early with:
   ```bash
   node src/cli.mjs models

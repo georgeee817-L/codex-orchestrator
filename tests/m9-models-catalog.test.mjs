@@ -8,6 +8,7 @@ import test from 'node:test';
 import { executeRunOrder } from '../src/cli.mjs';
 import { buildCodexArgs, classifyFailure } from '../src/codex-runner.mjs';
 import { loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import { runDoctor } from '../src/doctor.mjs';
 import {
   assertValidEffort,
   discoverCodexModels,
@@ -16,7 +17,7 @@ import {
   resolveModelAlias,
   validateModelSlug,
 } from '../src/models.mjs';
-import { quotaStatePath, readQuotaState, resolveExecutionProfile } from '../src/policy.mjs';
+import { getQuotaStatus, quotaStatePath, readQuotaState, resolveExecutionProfile } from '../src/policy.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
 const realRuntime = loadRuntimeConfig();
@@ -550,6 +551,116 @@ test('M9.6: autonomous tiers (sol/medium, sol/high, astra/high) run freely while
     assert.equal(rApproved.record.model, 'gpt-6.2-astra');
     assert.equal(rApproved.record.reasoning_effort, 'xhigh');
     assert.equal(rApproved.record.elevated, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('M9.7: 24h deep/Astra budget enforces quota.max_deep_runs_24h while allowing standard/light and approved overrides', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm9-deep-budget-'));
+  const stateDir = path.join(tmp, 'state');
+  const repoDir = path.join(tmp, 'repo');
+  const ordersDir = path.join(tmp, 'orders');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(ordersDir, { recursive: true });
+
+  try {
+    const head = createGitRepo(repoDir);
+    const mockPath = writeModelsMockCodex(tmp);
+    const { profiles: _p, quota: _q, default_reasoning_effort: _de, ...rtBase } = realRuntime;
+    const runtime = {
+      ...rtBase,
+      codex_exe: realRuntime.node_exe,
+      codex_prefix_args: [mockPath],
+      state_dir: stateDir,
+      quota: { default_cooldown_sec: 900, require_elevated_approval: true, max_deep_runs_24h: 2 },
+    };
+    const projectsConfig = {
+      projects: [
+        {
+          project_id: 'm9-budget-proj',
+          root_path: repoDir,
+          allowed_modes: ['review'],
+          sandbox_mode: 'read-only',
+          allowed_command_bins: [realRuntime.node_exe],
+          allowed_prompt_roots: [tmp],
+        },
+      ],
+    };
+
+    // 1. Run 2 deep tasks -> both succeed and deep_runs reaches 2
+    for (const id of ['T-BUDGET-DEEP-1', 'T-BUDGET-DEEP-2']) {
+      const p = path.join(ordersDir, `${id}.order.json`);
+      fs.writeFileSync(
+        p,
+        JSON.stringify({
+          task_id: id,
+          project_id: 'm9-budget-proj',
+          mode: 'review',
+          base_commit: head,
+          profile: 'deep',
+          prompt: `deep run ${id}`,
+        }),
+        'utf8'
+      );
+      const r = await executeRunOrder(p, { runtime, projectsConfig });
+      assert.equal(r.record.status, 'verified_ready_to_apply');
+    }
+    assert.equal(getQuotaStatus(stateDir).totals_24h.deep_runs, 2);
+
+    // 2. 3rd deep task without approve_elevated is blocked cleanly before creating a task record
+    const deep3Path = path.join(ordersDir, 'T-BUDGET-DEEP-3.order.json');
+    fs.writeFileSync(
+      deep3Path,
+      JSON.stringify({
+        task_id: 'T-BUDGET-DEEP-3',
+        project_id: 'm9-budget-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'deep',
+        prompt: 'should hit 24h deep budget',
+      }),
+      'utf8'
+    );
+    const r3Blocked = await executeRunOrder(deep3Path, { runtime, projectsConfig });
+    assert.equal(r3Blocked.elevated_approval_required, true);
+    assert.equal(r3Blocked.deep_budget_exceeded, true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'tasks', 'T-BUDGET-DEEP-3.json')), false);
+    assert.equal(getQuotaStatus(stateDir).totals_24h.deep_runs, 2);
+
+    // 3. standard (gpt-6.2-sol/high) still runs freely while deep budget is exhausted
+    const stdPath = path.join(ordersDir, 'T-BUDGET-STD.order.json');
+    fs.writeFileSync(
+      stdPath,
+      JSON.stringify({
+        task_id: 'T-BUDGET-STD',
+        project_id: 'm9-budget-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'standard',
+        prompt: 'standard sol run',
+      }),
+      'utf8'
+    );
+    const rStd = await executeRunOrder(stdPath, { runtime, projectsConfig });
+    assert.equal(rStd.record.status, 'verified_ready_to_apply');
+    assert.equal(rStd.record.model, 'gpt-6.2-sol');
+    assert.equal(getQuotaStatus(stateDir).totals_24h.deep_runs, 2);
+
+    // 4. runDoctor emits a warn hint when deep_runs >= max_deep_runs_24h
+    const doc = runDoctor({
+      runtime,
+      projectsConfig,
+      repoRoot: ORCH_ROOT,
+      pluginBaseDir: path.join(tmp, 'nonexistent-plugin'),
+    });
+    assert.equal(doc.health, 'warn');
+    assert.ok(doc.hints.some((h) => h.includes('24h autonomous deep/Astra budget reached (2/2)')));
+
+    // 5. Re-running 3rd deep task with approveElevated=true succeeds and increments deep_runs to 3
+    const r3Approved = await executeRunOrder(deep3Path, { runtime, projectsConfig, approveElevated: true });
+    assert.equal(r3Approved.record.status, 'verified_ready_to_apply');
+    assert.equal(getQuotaStatus(stateDir).totals_24h.deep_runs, 3);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
