@@ -265,6 +265,7 @@ test('M9.4: model_unsupported does not consume code retries and quota_state logs
         base_commit: head,
         model: 'gpt-99-unknown',
         reasoning_effort: 'max',
+        approve_elevated: true,
         max_code_retries: 0,
         prompt: 'test unsupported model',
       }),
@@ -290,6 +291,7 @@ test('M9.4: model_unsupported does not consume code retries and quota_state logs
         rework: true,
         model: 'sol',
         reasoning_effort: 'max',
+        approve_elevated: true,
         max_code_retries: 0,
         prompt: 'rework with supported model',
       }),
@@ -416,14 +418,113 @@ test('M9.5: MCP adapter exposes codex_list_models, max effort enum (no ultra), a
         task_id: 'T-M9-MCP-UNSUP',
         project_id: 'm9-mcp-demo',
         model: 'gpt-99-unknown',
+        reasoning_effort: 'high',
         prompt: 'trigger unsupported',
       },
     });
     assert.equal(revCall.result.isError, true);
     const revBody = JSON.parse(revCall.result.content[0].text);
     assert.equal(revBody.record.status, 'model_unsupported');
+
+    // Elevated tier via MCP without approve_elevated returns elevated_approval_required + isError=true
+    const elevBlockedCall = await rpc(5, 'tools/call', {
+      name: 'codex_review',
+      arguments: {
+        task_id: 'T-M9-MCP-ELEV',
+        project_id: 'm9-mcp-demo',
+        profile: 'deep',
+        reasoning_effort: 'xhigh',
+        prompt: 'needs user approval',
+      },
+    });
+    assert.equal(elevBlockedCall.result.isError, true);
+    const elevBlockedBody = JSON.parse(elevBlockedCall.result.content[0].text);
+    assert.equal(elevBlockedBody.elevated_approval_required, true);
+    assert.equal(elevBlockedBody.requested.model, 'gpt-6.2-astra');
+    assert.equal(elevBlockedBody.requested.reasoning_effort, 'xhigh');
   } finally {
     if (child) child.kill();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('M9.6: autonomous deep (astra/high) runs freely while elevated tiers (astra/xhigh, */max) gate on approve_elevated', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm9-elev-'));
+  const stateDir = path.join(tmp, 'state');
+  const repoDir = path.join(tmp, 'repo');
+  const ordersDir = path.join(tmp, 'orders');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(ordersDir, { recursive: true });
+
+  try {
+    const head = createGitRepo(repoDir);
+    const mockPath = writeModelsMockCodex(tmp);
+    const { profiles: _p, ...rtBase } = realRuntime;
+    const runtime = {
+      ...rtBase,
+      codex_exe: realRuntime.node_exe,
+      codex_prefix_args: [mockPath],
+      state_dir: stateDir,
+    };
+    const projectsConfig = {
+      projects: [
+        {
+          project_id: 'm9-elev-proj',
+          root_path: repoDir,
+          allowed_modes: ['review'],
+          sandbox_mode: 'read-only',
+          allowed_command_bins: [realRuntime.node_exe],
+          allowed_prompt_roots: [tmp],
+        },
+      ],
+    };
+
+    // 1. Autonomous deep (gpt-6.2-astra / high) succeeds without approve_elevated
+    const deepOrder = path.join(ordersDir, 'T-DEEP-AUTO.order.json');
+    fs.writeFileSync(
+      deepOrder,
+      JSON.stringify({
+        task_id: 'T-DEEP-AUTO',
+        project_id: 'm9-elev-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'deep',
+        prompt: 'autonomous deep review',
+      }),
+      'utf8'
+    );
+    const rAuto = await executeRunOrder(deepOrder, { runtime, projectsConfig });
+    assert.equal(rAuto.record.status, 'verified_ready_to_apply');
+    assert.equal(rAuto.record.model, 'gpt-6.2-astra');
+    assert.equal(rAuto.record.reasoning_effort, 'high');
+    assert.equal(rAuto.record.elevated, false);
+
+    // 2. Elevated (astra + xhigh) without approve_elevated blocks cleanly before creating task record
+    const elevOrder = path.join(ordersDir, 'T-ELEV-ASTRA-XH.order.json');
+    fs.writeFileSync(
+      elevOrder,
+      JSON.stringify({
+        task_id: 'T-ELEV-ASTRA-XH',
+        project_id: 'm9-elev-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'deep',
+        reasoning_effort: 'xhigh',
+        prompt: 'elevated review',
+      }),
+      'utf8'
+    );
+    const rBlocked = await executeRunOrder(elevOrder, { runtime, projectsConfig });
+    assert.equal(rBlocked.elevated_approval_required, true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'tasks', 'T-ELEV-ASTRA-XH.json')), false);
+
+    // 3. Same order succeeds once user approves (approveElevated=true or order.approve_elevated=true)
+    const rApproved = await executeRunOrder(elevOrder, { runtime, projectsConfig, approveElevated: true });
+    assert.equal(rApproved.record.status, 'verified_ready_to_apply');
+    assert.equal(rApproved.record.model, 'gpt-6.2-astra');
+    assert.equal(rApproved.record.reasoning_effort, 'xhigh');
+    assert.equal(rApproved.record.elevated, true);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

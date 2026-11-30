@@ -69,7 +69,8 @@ const TOOLS = [
         rework: { type: 'boolean', description: 'Set true to resume/rework an existing review task.' },
         profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh, deep=gpt-6.2-astra/high). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
-        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy to control quota).' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy to control quota). Elevated combinations (any max, or Astra + xhigh) require user approval + approve_elevated=true.' },
+        approve_elevated: { type: 'boolean', description: 'Set true ONLY after explicit user approval (or direct user request) to unlock an elevated reasoning tier (any max effort, or Astra model with xhigh).' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 300, max 3600).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
@@ -117,7 +118,8 @@ const TOOLS = [
         max_code_retries: { type: 'integer' },
         profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh, deep=gpt-6.2-astra/high). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
-        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy to control quota).' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy to control quota). Elevated combinations (any max, or Astra + xhigh) require user approval + approve_elevated=true.' },
+        approve_elevated: { type: 'boolean', description: 'Set true ONLY after explicit user approval (or direct user request) to unlock an elevated reasoning tier (any max effort, or Astra model with xhigh).' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 900, max 3600).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
@@ -260,6 +262,7 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
       profile: args.profile || null,
       model: args.model || null,
       reasoning_effort: args.reasoning_effort || null,
+      approve_elevated: Boolean(args.approve_elevated),
       reasoning_summary: args.reasoning_summary || null,
       timeout_sec: args.timeout_sec ?? null,
       auth_mode: args.auth_mode || 'auto',
@@ -347,7 +350,7 @@ function startMcpServer(configOpts) {
         result: {
           protocolVersion: req.params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'codex-orchestrator', version: '1.2.1' },
+          serverInfo: { name: 'codex-orchestrator', version: '1.2.2' },
         },
       });
     }
@@ -389,6 +392,7 @@ function startMcpServer(configOpts) {
         const isErr =
           Boolean(result?.busy) ||
           Boolean(result?.cooldown_blocked) ||
+          Boolean(result?.elevated_approval_required) ||
           (result?.record && ['failed', 'timed_out', 'auth_required', 'rate_limited', 'model_unsupported', 'verify_failed', 'unknown_needs_reconcile'].includes(result.record.status)) ||
           (result?.confirm && !result.confirm.confirmed) ||
           result?.health === 'fail';

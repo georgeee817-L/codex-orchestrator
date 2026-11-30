@@ -53,7 +53,8 @@
     "api_key_env_var": "OPENAI_API_KEY"
   },
   "quota": {
-    "default_cooldown_sec": 900
+    "default_cooldown_sec": 900,
+    "require_elevated_approval": true
   },
   "proxy_url": null,
   "state_dir": "<ABSOLUTE_PATH_TO_STATE_DIR>"

@@ -87,9 +87,10 @@ export function readLiveProgress(stateDir, taskId) {
   }
 }
 
-export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, onProgress = null }) {
+export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, onProgress = null, approveElevated = false }) {
   const absOrder = path.resolve(orderFilePath);
   const order = JSON.parse(fs.readFileSync(absOrder, 'utf8'));
+  if (approveElevated) order.approve_elevated = true;
   validateTaskId(order.task_id);
 
   const project = resolveProject(order.project_id, order.mode, projectsConfig, order.allowed_changes, runtime);
@@ -135,6 +136,25 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
 
     const policy = normalizeRuntimePolicy(runtime);
     const resolvedProfile = resolveExecutionProfile({ runtime, order });
+    if (policy.quota.require_elevated_approval && resolvedProfile.elevated && !order.approve_elevated) {
+      statusToSet = 'elevated_approval_required';
+      return {
+        idempotent: false,
+        busy: false,
+        elevated_approval_required: true,
+        requested: {
+          profile: resolvedProfile.profile,
+          model: resolvedProfile.model,
+          reasoning_effort: resolvedProfile.reasoning_effort,
+          reason: resolvedProfile.elevated_reason,
+        },
+        approval_hint:
+          `Elevated tier (${resolvedProfile.elevated_reason}) exceeds the autonomous ceiling (deep = gpt-6.2-astra/high). ` +
+          'Submit an escalation request to the user first (stating target model/effort, concrete technical reason, and ChatGPT Plus quota impact), ' +
+          'then re-dispatch with approve_elevated=true once approved — or run within profile="deep" (gpt-6.2-astra/high).',
+      };
+    }
+
     const quotaStatus = getQuotaStatus(stateDir);
     let auth = resolveAuthStrategy({ runtime, order, quotaStatus });
 
@@ -183,6 +203,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       profile: resolvedProfile.profile,
       model: resolvedProfile.model,
       reasoning_effort: resolvedProfile.reasoning_effort,
+      elevated: resolvedProfile.elevated,
       auth_method: auth.method,
       auth_fallback_used: auth.fallback_used,
       status: 'running',
@@ -366,6 +387,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       profile: resolvedProfile.profile,
       model: resolvedProfile.model,
       reasoning_effort: resolvedProfile.reasoning_effort,
+      elevated: resolvedProfile.elevated,
       auth_method: auth.method,
       auth_fallback_used: auth.fallback_used,
       status: statusToSet,
@@ -607,6 +629,11 @@ export function executeListModels({ includeHidden = false, bundledOnly = false }
     model_aliases: policy.model_aliases,
     allowed_reasoning_efforts: Array.from(VALID_EFFORTS),
     blocked_reasoning_efforts: Array.from(BLOCKED_EFFORTS),
+    require_elevated_approval: policy.quota.require_elevated_approval,
+    elevated_tiers: [
+      "reasoning_effort='max' (any model)",
+      "Astra models (e.g. gpt-6.2-astra) with reasoning_effort='xhigh'",
+    ],
   };
 }
 
@@ -640,8 +667,16 @@ async function main() {
 
   try {
     if (cmd === 'run' && argv[1]) {
-      const res = await executeRunOrder(argv[1], { runtime, projectsConfig });
-      const ok = !res.busy && !res.cooldown_blocked && ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
+      const res = await executeRunOrder(argv[1], {
+        runtime,
+        projectsConfig,
+        approveElevated: argv.includes('--approve-elevated'),
+      });
+      const ok =
+        !res.busy &&
+        !res.cooldown_blocked &&
+        !res.elevated_approval_required &&
+        ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
       return print(res, ok ? 0 : 1);
     }
 

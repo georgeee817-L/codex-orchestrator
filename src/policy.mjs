@@ -4,6 +4,7 @@ import {
   assertValidEffort,
   BLOCKED_EFFORTS,
   DEFAULT_MODEL_ALIASES,
+  isElevatedTier,
   normalizeModelAliases,
   resolveModelAlias,
   VALID_EFFORTS,
@@ -15,6 +16,7 @@ export {
   assertValidEffort,
   BLOCKED_EFFORTS,
   DEFAULT_MODEL_ALIASES,
+  isElevatedTier,
   normalizeModelAliases,
   resolveModelAlias,
   VALID_EFFORTS,
@@ -53,6 +55,7 @@ export const DEFAULT_AUTH = Object.freeze({
 
 export const DEFAULT_QUOTA = Object.freeze({
   default_cooldown_sec: 900,
+  require_elevated_approval: true,
 });
 
 const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]*$/;
@@ -137,6 +140,9 @@ export function normalizeRuntimePolicy(cfg = {}) {
       `Invalid quota.default_cooldown_sec '${rawQuota.default_cooldown_sec}': must be between ${MIN_COOLDOWN_SEC} and ${MAX_COOLDOWN_SEC}`
     );
   }
+  const requireElevatedApproval = rawQuota.require_elevated_approval !== undefined
+    ? Boolean(rawQuota.require_elevated_approval)
+    : DEFAULT_QUOTA.require_elevated_approval;
 
   return {
     profiles,
@@ -148,6 +154,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
     },
     quota: {
       default_cooldown_sec: cooldownSec,
+      require_elevated_approval: requireElevatedApproval,
     },
   };
 }
@@ -187,12 +194,16 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
     ? Number(order.timeout_sec)
     : Number(selectedProfile?.timeouts_sec?.[mode] ?? runtime.default_timeouts_sec?.[mode] ?? fallbackTimeout);
 
+  const elev = isElevatedTier({ model, reasoningEffort });
+
   return {
     profile: profileName,
     model,
     reasoning_effort: reasoningEffort,
     reasoning_summary: reasoningSummary,
     timeout_sec: timeoutSec,
+    elevated: elev.elevated,
+    elevated_reason: elev.reason,
   };
 }
 

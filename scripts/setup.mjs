@@ -291,6 +291,8 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
     },
     quota: {
       default_cooldown_sec: prevRuntime.quota?.default_cooldown_sec || DEFAULT_QUOTA.default_cooldown_sec,
+      require_elevated_approval:
+        prevRuntime.quota?.require_elevated_approval ?? DEFAULT_QUOTA.require_elevated_approval,
     },
     proxy_url: prevRuntime.proxy_url ?? null,
     state_dir: prevRuntime.state_dir || path.join(repoRoot, 'state'),
