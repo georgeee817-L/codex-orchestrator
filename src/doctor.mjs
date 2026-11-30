@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ORCH_ROOT } from './config.mjs';
 import { assertInsideRoot } from './path-guard.mjs';
+import { getQuotaStatus, normalizeRuntimePolicy } from './policy.mjs';
 import { resolveProject } from './registry.mjs';
 import { getGitStatusEntries, isPidAlive, readLockHolder } from './workspace-manager.mjs';
 
@@ -121,6 +122,28 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
     hints.push(`${workspaceCount} workspace(s) present under state/workspaces; run \`node src/cli.mjs cleanup\` when ready.`);
   }
 
+  // Policy, auth & quota checks (never read or expose secret values)
+  const policy = normalizeRuntimePolicy(runtime);
+  const quota = getQuotaStatus(stateDir);
+  const rawApiKey = process.env[policy.auth.api_key_env_var];
+  const apiKeyEnvPresent = typeof rawApiKey === 'string' && rawApiKey.trim().length > 0;
+
+  if (quota.in_cooldown) {
+    bump('warn');
+    hints.push(
+      `ChatGPT quota is in cooldown (${quota.cooldown_remaining_sec}s remaining). Use Antigravity Degraded Local Mode (Tier 2), wait, or run \`node src/cli.mjs quota --reset\` to clear early.`
+    );
+  }
+  if (policy.auth.primary === 'api_key' && !apiKeyEnvPresent) {
+    bump('fail');
+    hints.push(`auth.primary is 'api_key', but env var '${policy.auth.api_key_env_var}' is not set.`);
+  } else if (policy.auth.allow_api_key_fallback && !apiKeyEnvPresent) {
+    bump('warn');
+    hints.push(
+      `auth.allow_api_key_fallback is enabled, but env var '${policy.auth.api_key_env_var}' is not currently set.`
+    );
+  }
+
   // Projects check
   const projects = [];
   for (const p of projectsConfig?.projects || []) {
@@ -170,6 +193,23 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
       reconcile_tasks: reconcileTasks,
       workspace_count: workspaceCount,
     },
+    auth: {
+      primary: policy.auth.primary,
+      allow_api_key_fallback: policy.auth.allow_api_key_fallback,
+      api_key_env_var: policy.auth.api_key_env_var,
+      api_key_env_present: apiKeyEnvPresent,
+    },
+    quota,
+    profiles: Object.fromEntries(
+      Object.entries(policy.profiles).map(([k, v]) => [
+        k,
+        {
+          model: v.model,
+          reasoning_effort: v.reasoning_effort,
+          timeouts_sec: v.timeouts_sec,
+        },
+      ])
+    ),
     projects,
     hints,
   };

@@ -54,9 +54,12 @@ const TOOLS = [
         base_commit: { type: 'string', description: 'Optional commit SHA; defaults to current project HEAD.' },
         session_id: { type: 'string', description: 'Optional Codex thread_id to resume when rework=true.' },
         rework: { type: 'boolean', description: 'Set true to resume/rework an existing review task.' },
+        profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=medium, standard=high, deep=xhigh). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional model override; null/omitted uses Codex CLI default.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 300, max 3600).' },
+        auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
+        ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
       },
       additionalProperties: false,
     },
@@ -99,9 +102,12 @@ const TOOLS = [
         session_id: { type: 'string' },
         rework: { type: 'boolean' },
         max_code_retries: { type: 'integer' },
+        profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=medium, standard=high, deep=xhigh). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 900, max 3600).' },
+        auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
+        ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
       },
       additionalProperties: false,
     },
@@ -231,10 +237,13 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
       session_id: args.session_id || null,
       rework: Boolean(args.rework),
       prompt: args.prompt,
+      profile: args.profile || null,
       model: args.model || null,
-      reasoning_effort: args.reasoning_effort || runtime.default_reasoning_effort || 'xhigh',
-      reasoning_summary: runtime.default_reasoning_summary || 'detailed',
-      timeout_sec: args.timeout_sec || runtime.default_timeouts_sec?.[mode] || (mode === 'review' ? 300 : 900),
+      reasoning_effort: args.reasoning_effort || null,
+      reasoning_summary: args.reasoning_summary || null,
+      timeout_sec: args.timeout_sec ?? null,
+      auth_mode: args.auth_mode || 'auto',
+      ignore_cooldown: Boolean(args.ignore_cooldown),
       max_code_retries: Number.isInteger(args.max_code_retries) ? args.max_code_retries : 2,
       allowed_changes: args.allowed_changes || { modify: [], create: [], delete: [] },
       verify_commands: args.verify_commands || [],
@@ -318,7 +327,7 @@ function startMcpServer(configOpts) {
         result: {
           protocolVersion: req.params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'codex-orchestrator', version: '1.0.0' },
+          serverInfo: { name: 'codex-orchestrator', version: '1.1.0' },
         },
       });
     }
@@ -359,6 +368,7 @@ function startMcpServer(configOpts) {
         const result = await dispatchTool(toolName, toolArgs, configOpts, onProgress);
         const isErr =
           Boolean(result?.busy) ||
+          Boolean(result?.cooldown_blocked) ||
           (result?.record && ['failed', 'timed_out', 'auth_required', 'rate_limited', 'verify_failed', 'unknown_needs_reconcile'].includes(result.record.status)) ||
           (result?.confirm && !result.confirm.confirmed) ||
           result?.health === 'fail';

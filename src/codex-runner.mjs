@@ -92,10 +92,11 @@ export function validateTimeoutSec(rawTimeout) {
   return val;
 }
 
-export function buildCodexArgs({ runtime, order, sandboxMode }) {
+export function buildCodexArgs({ runtime, order, sandboxMode, auth = null }) {
   const effort = order.reasoning_effort || runtime.default_reasoning_effort || 'xhigh';
   const summary = order.reasoning_summary || runtime.default_reasoning_summary || 'detailed';
   const winSandbox = runtime.windows_sandbox || 'elevated';
+  const forcedLogin = auth?.forced_login_method || 'chatgpt';
   const commonFlags = [
     '--json',
     '--ignore-user-config',
@@ -107,7 +108,7 @@ export function buildCodexArgs({ runtime, order, sandboxMode }) {
     '-c',
     `model_reasoning_summary="${summary}"`,
     '-c',
-    'forced_login_method="chatgpt"',
+    `forced_login_method="${forcedLogin}"`,
   ];
   if (order.model) {
     commonFlags.push('-m', String(order.model));
@@ -151,6 +152,7 @@ export async function runCodex({
   workspaceDir,
   promptText,
   prevRecord = null,
+  auth = null,
   onPid = null,
   onProgress = null,
   progressIntervalMs = 15000,
@@ -174,12 +176,19 @@ export async function runCodex({
     }
   }
 
+  const effectiveAuth = auth || {
+    method: 'chatgpt',
+    forced_login_method: 'chatgpt',
+    api_key_env_var: null,
+  };
+
   const timeoutSec = validateTimeoutSec(order.timeout_sec ?? runtime.default_timeouts_sec?.[order.mode] ?? 300);
   const timeoutMs = Math.max(100, Math.floor(timeoutSec * 1000));
   const args = buildCodexArgs({
     runtime,
     order: { ...order, workspace_dir: workspaceDir },
     sandboxMode,
+    auth: effectiveAuth,
   });
 
   const env = buildSanitizedEnv({
@@ -187,6 +196,17 @@ export async function runCodex({
     proxyUrl: runtime.proxy_url,
     extra: runtime.codex_env_extra || null,
   });
+
+  if (effectiveAuth.method === 'api_key') {
+    const varName = effectiveAuth.api_key_env_var || 'OPENAI_API_KEY';
+    const keyVal = process.env[varName];
+    if (typeof keyVal !== 'string' || !keyVal.trim()) {
+      throw new Error(`API key env var '${varName}' is missing or empty`);
+    }
+    env.OPENAI_API_KEY = keyVal;
+  } else {
+    delete env.OPENAI_API_KEY;
+  }
 
   return new Promise((resolve) => {
     const startedAt = new Date().toISOString();

@@ -5,6 +5,14 @@ import { killProcessTree, runCodex } from './codex-runner.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
 import { confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
+import {
+  clearQuotaCooldown,
+  getQuotaStatus,
+  normalizeRuntimePolicy,
+  recordRunOutcome,
+  resolveAuthStrategy,
+  resolveExecutionProfile,
+} from './policy.mjs';
 import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
 import {
   applyVerifiedChanges,
@@ -17,6 +25,7 @@ import {
   atomicWriteJson,
   cleanupWorkspaces,
   forceUnlockWorkspace,
+  getGitStatusEntries,
   isPidAlive,
   lockFilePath,
   prepareWorkspace,
@@ -119,6 +128,22 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       throw new Error(`Task '${order.task_id}' exhausted max_code_retries (${maxCodeRetries})`);
     }
 
+    const policy = normalizeRuntimePolicy(runtime);
+    const resolvedProfile = resolveExecutionProfile({ runtime, order });
+    const quotaStatus = getQuotaStatus(stateDir);
+    let auth = resolveAuthStrategy({ runtime, order, quotaStatus });
+
+    if (auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
+      statusToSet = 'rate_limited';
+      return {
+        idempotent: false,
+        busy: false,
+        cooldown_blocked: true,
+        quota: quotaStatus,
+        fallback_hint: 'ChatGPT quota is in cooldown. Switch to Antigravity Degraded Local Mode (Tier 2), wait for cooldown_remaining_sec, pass ignore_cooldown=true to probe early, or enable auth.allow_api_key_fallback in runtime.json.',
+      };
+    }
+
     const promptText = resolvePromptText(order, absOrder, project.allowed_prompt_roots);
     const reuseExisting = Boolean(existing && order.rework && (order.mode === 'implement' || Boolean(order.session_id)));
     const attemptNum = existing ? Number(existing.attempt_count || 1) + 1 : 1;
@@ -150,6 +175,11 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       base_commit: ws.base_commit,
       workspace_dir: workspaceDir,
       codex_cli_version: runtime.codex_cli_version || null,
+      profile: resolvedProfile.profile,
+      model: resolvedProfile.model,
+      reasoning_effort: resolvedProfile.reasoning_effort,
+      auth_method: auth.method,
+      auth_fallback_used: auth.fallback_used,
       status: 'running',
       retry_count: retryCount,
       max_code_retries: maxCodeRetries,
@@ -183,21 +213,108 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       }
     };
 
-    const runRes = await runCodex({
+    const effectiveOrder = {
+      ...order,
+      base_commit: ws.base_commit,
+      allowed_changes: project.normalized_changes,
+      profile: resolvedProfile.profile,
+      model: resolvedProfile.model,
+      reasoning_effort: resolvedProfile.reasoning_effort,
+      reasoning_summary: resolvedProfile.reasoning_summary,
+      timeout_sec: resolvedProfile.timeout_sec,
+    };
+
+    let runRes = await runCodex({
       runtime,
-      order: { ...order, base_commit: ws.base_commit, allowed_changes: project.normalized_changes },
+      order: effectiveOrder,
       sandboxMode: project.sandbox_mode,
       workspaceDir,
       promptText,
       prevRecord: existing,
+      auth,
       onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
       onProgress: handleProgress,
     });
 
-    const latestAfterRun = readTaskRecord(stateDir, order.task_id);
+    let latestAfterRun = readTaskRecord(stateDir, order.task_id);
     if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
       statusToSet = latestAfterRun.status;
       return { idempotent: false, busy: false, record: latestAfterRun };
+    }
+
+    let updatedQuota = recordRunOutcome(
+      stateDir,
+      {
+        task_id: order.task_id,
+        mode: order.mode,
+        profile: resolvedProfile.profile,
+        auth_method: auth.method,
+        status: runRes.status,
+        duration_ms: runRes.duration_ms,
+        usage: runRes.usage,
+        error_summary: runRes.error_summary,
+      },
+      runtime
+    );
+
+    const apiKeyEnvVar = policy.auth.api_key_env_var;
+    const apiKeyPresent = typeof process.env[apiKeyEnvVar] === 'string' && process.env[apiKeyEnvVar].trim().length > 0;
+    const workspaceCleanForFallback = order.mode === 'review' || getGitStatusEntries(runtime.git_exe, workspaceDir, stateDir).length === 0;
+
+    if (
+      auth.method === 'chatgpt' &&
+      runRes.status === 'rate_limited' &&
+      order.auth_mode !== 'chatgpt' &&
+      policy.auth.allow_api_key_fallback === true &&
+      apiKeyPresent &&
+      workspaceCleanForFallback
+    ) {
+      const fallbackAuth = resolveAuthStrategy({
+        runtime,
+        order: { ...order, auth_mode: 'api_key' },
+        quotaStatus: updatedQuota,
+      });
+      auth = fallbackAuth;
+      baseRecord = {
+        ...baseRecord,
+        auth_method: fallbackAuth.method,
+        auth_fallback_used: true,
+        session_id: null,
+      };
+      writeTaskRecord(stateDir, baseRecord);
+
+      runRes = await runCodex({
+        runtime,
+        order: { ...effectiveOrder, session_id: null },
+        sandboxMode: project.sandbox_mode,
+        workspaceDir,
+        promptText,
+        prevRecord: null,
+        auth: fallbackAuth,
+        onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
+        onProgress: handleProgress,
+      });
+
+      latestAfterRun = readTaskRecord(stateDir, order.task_id);
+      if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
+        statusToSet = latestAfterRun.status;
+        return { idempotent: false, busy: false, record: latestAfterRun };
+      }
+
+      updatedQuota = recordRunOutcome(
+        stateDir,
+        {
+          task_id: order.task_id,
+          mode: order.mode,
+          profile: resolvedProfile.profile,
+          auth_method: fallbackAuth.method,
+          status: runRes.status,
+          duration_ms: runRes.duration_ms,
+          usage: runRes.usage,
+          error_summary: runRes.error_summary,
+        },
+        runtime
+      );
     }
 
     statusToSet = runRes.status;
@@ -237,6 +354,11 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
 
     const finalRecord = {
       ...baseRecord,
+      profile: resolvedProfile.profile,
+      model: resolvedProfile.model,
+      reasoning_effort: resolvedProfile.reasoning_effort,
+      auth_method: auth.method,
+      auth_fallback_used: auth.fallback_used,
       status: statusToSet,
       session_id: runRes.session_id || baseRecord.session_id,
       exit_code: runRes.exit_code,
@@ -467,6 +589,22 @@ export function executeDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, p
   return runDoctor({ runtime, projectsConfig, repoRoot, pluginBaseDir });
 }
 
+export function executeQuotaStatus({ reset = false } = {}, { runtime }) {
+  const policy = normalizeRuntimePolicy(runtime);
+  const quota = reset ? clearQuotaCooldown(runtime.state_dir) : getQuotaStatus(runtime.state_dir);
+  const rawKey = process.env[policy.auth.api_key_env_var];
+  const apiKeyPresent = typeof rawKey === 'string' && rawKey.trim().length > 0;
+  return {
+    quota,
+    auth: {
+      primary: policy.auth.primary,
+      allow_api_key_fallback: policy.auth.allow_api_key_fallback,
+      api_key_env_var: policy.auth.api_key_env_var,
+      api_key_env_present: apiKeyPresent,
+    },
+  };
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
@@ -482,7 +620,7 @@ async function main() {
   try {
     if (cmd === 'run' && argv[1]) {
       const res = await executeRunOrder(argv[1], { runtime, projectsConfig });
-      const ok = !res.busy && ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
+      const ok = !res.busy && !res.cooldown_blocked && ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
       return print(res, ok ? 0 : 1);
     }
 
@@ -533,7 +671,12 @@ async function main() {
       return print(res, res.health === 'fail' ? 1 : 0);
     }
 
-    return print({ error: 'Usage: cli.mjs <run|verify|apply|integrate|status|cancel|unlock|cleanup|doctor> ...' }, 1);
+    if (cmd === 'quota') {
+      const res = executeQuotaStatus({ reset: argv.includes('--reset') }, { runtime });
+      return print(res, 0);
+    }
+
+    return print({ error: 'Usage: cli.mjs <run|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota> ...' }, 1);
   } catch (err) {
     return print({ error: String(err?.message || err) }, 1);
   }

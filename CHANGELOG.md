@@ -2,6 +2,10 @@
 
 These tags reconstruct the project milestones for its first public distribution. Each entry describes the implementation at that milestone.
 
+## 1.1.0
+
+Capability profiles, quota cooldowns and optional API fallback.
+
 ## 1.0.0
 
 Windows task isolation, independent verification, integration checks, plugin setup and diagnostics.

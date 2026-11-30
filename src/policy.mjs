@@ -1,0 +1,430 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { atomicWriteJson } from './workspace-manager.mjs';
+
+export const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+export const VALID_AUTH_PRIMARIES = new Set(['chatgpt', 'api_key']);
+export const VALID_AUTH_MODES = new Set(['auto', 'chatgpt', 'api_key']);
+
+export const DEFAULT_PROFILES = Object.freeze({
+  light: Object.freeze({
+    model: null,
+    reasoning_effort: 'medium',
+    reasoning_summary: 'concise',
+    timeouts_sec: Object.freeze({ review: 180, implement: 300 }),
+  }),
+  standard: Object.freeze({
+    model: null,
+    reasoning_effort: 'high',
+    reasoning_summary: 'detailed',
+    timeouts_sec: Object.freeze({ review: 300, implement: 600 }),
+  }),
+  deep: Object.freeze({
+    model: null,
+    reasoning_effort: 'xhigh',
+    reasoning_summary: 'detailed',
+    timeouts_sec: Object.freeze({ review: 480, implement: 900 }),
+  }),
+});
+
+export const DEFAULT_AUTH = Object.freeze({
+  primary: 'chatgpt',
+  allow_api_key_fallback: false,
+  api_key_env_var: 'OPENAI_API_KEY',
+});
+
+export const DEFAULT_QUOTA = Object.freeze({
+  default_cooldown_sec: 900,
+});
+
+const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]*$/;
+const MIN_COOLDOWN_SEC = 60;
+const MAX_COOLDOWN_SEC = 21600;
+const MAX_RECENT_RUNS = 50;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function cloneDefaultProfiles() {
+  const out = {};
+  for (const [name, p] of Object.entries(DEFAULT_PROFILES)) {
+    out[name] = {
+      model: p.model,
+      reasoning_effort: p.reasoning_effort,
+      reasoning_summary: p.reasoning_summary,
+      timeouts_sec: { ...p.timeouts_sec },
+    };
+  }
+  return out;
+}
+
+/**
+ * Normalize and validate runtime policy fields (profiles, auth, quota) with safe defaults.
+ */
+export function normalizeRuntimePolicy(cfg = {}) {
+  const profiles = cloneDefaultProfiles();
+  if (cfg?.profiles && typeof cfg.profiles === 'object' && !Array.isArray(cfg.profiles)) {
+    for (const [name, raw] of Object.entries(cfg.profiles)) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error(`Invalid profile '${name}': must be an object`);
+      }
+      const base = profiles[name] || {
+        model: null,
+        reasoning_effort: 'high',
+        reasoning_summary: 'detailed',
+        timeouts_sec: { review: 300, implement: 600 },
+      };
+      const effort = raw.reasoning_effort !== undefined && raw.reasoning_effort !== null
+        ? String(raw.reasoning_effort)
+        : base.reasoning_effort;
+      if (!VALID_EFFORTS.has(effort)) {
+        throw new Error(`Invalid reasoning_effort '${effort}' in profile '${name}'`);
+      }
+      profiles[name] = {
+        model: raw.model !== undefined ? (raw.model ? String(raw.model) : null) : base.model,
+        reasoning_effort: effort,
+        reasoning_summary: raw.reasoning_summary !== undefined && raw.reasoning_summary !== null
+          ? String(raw.reasoning_summary)
+          : base.reasoning_summary,
+        timeouts_sec: {
+          review: Number(raw.timeouts_sec?.review ?? base.timeouts_sec.review),
+          implement: Number(raw.timeouts_sec?.implement ?? base.timeouts_sec.implement),
+        },
+      };
+    }
+  }
+
+  const rawAuth = cfg?.auth || {};
+  const primary = rawAuth.primary !== undefined && rawAuth.primary !== null
+    ? String(rawAuth.primary)
+    : DEFAULT_AUTH.primary;
+  if (!VALID_AUTH_PRIMARIES.has(primary)) {
+    throw new Error(`Invalid auth.primary '${primary}': expected 'chatgpt' or 'api_key'`);
+  }
+  const allowFallback = rawAuth.allow_api_key_fallback !== undefined
+    ? Boolean(rawAuth.allow_api_key_fallback)
+    : DEFAULT_AUTH.allow_api_key_fallback;
+  const envVar = rawAuth.api_key_env_var !== undefined && rawAuth.api_key_env_var !== null
+    ? String(rawAuth.api_key_env_var).trim()
+    : DEFAULT_AUTH.api_key_env_var;
+  if (!ENV_VAR_RE.test(envVar)) {
+    throw new Error(`Invalid auth.api_key_env_var '${envVar}': must match ${ENV_VAR_RE}`);
+  }
+
+  const rawQuota = cfg?.quota || {};
+  const cooldownSec = rawQuota.default_cooldown_sec !== undefined && rawQuota.default_cooldown_sec !== null
+    ? Number(rawQuota.default_cooldown_sec)
+    : DEFAULT_QUOTA.default_cooldown_sec;
+  if (!Number.isFinite(cooldownSec) || cooldownSec < MIN_COOLDOWN_SEC || cooldownSec > MAX_COOLDOWN_SEC) {
+    throw new Error(
+      `Invalid quota.default_cooldown_sec '${rawQuota.default_cooldown_sec}': must be between ${MIN_COOLDOWN_SEC} and ${MAX_COOLDOWN_SEC}`
+    );
+  }
+
+  return {
+    profiles,
+    auth: {
+      primary,
+      allow_api_key_fallback: allowFallback,
+      api_key_env_var: envVar,
+    },
+    quota: {
+      default_cooldown_sec: cooldownSec,
+    },
+  };
+}
+
+/**
+ * Resolve execution capability profile and explicit order overrides.
+ */
+export function resolveExecutionProfile({ runtime = {}, order = {} }) {
+  const policy = normalizeRuntimePolicy(runtime);
+  const mode = order.mode === 'implement' ? 'implement' : 'review';
+  const profileName = order.profile ? String(order.profile) : null;
+  let selectedProfile = null;
+  if (profileName) {
+    selectedProfile = policy.profiles[profileName];
+    if (!selectedProfile) {
+      throw new Error(
+        `Unknown profile '${profileName}': expected one of ${Object.keys(policy.profiles).join(', ')}`
+      );
+    }
+  }
+
+  const model = order.model !== undefined && order.model !== null && String(order.model).trim() !== ''
+    ? String(order.model)
+    : (selectedProfile?.model ?? null);
+
+  const reasoningEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
+    ? String(order.reasoning_effort)
+    : (selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'xhigh');
+
+  if (!VALID_EFFORTS.has(reasoningEffort)) {
+    throw new Error(`Invalid reasoning_effort '${reasoningEffort}'`);
+  }
+
+  const reasoningSummary = order.reasoning_summary !== undefined && order.reasoning_summary !== null
+    ? String(order.reasoning_summary)
+    : (selectedProfile?.reasoning_summary || runtime.default_reasoning_summary || 'detailed');
+
+  const fallbackTimeout = mode === 'implement' ? 900 : 300;
+  const timeoutSec = order.timeout_sec !== undefined && order.timeout_sec !== null
+    ? Number(order.timeout_sec)
+    : Number(selectedProfile?.timeouts_sec?.[mode] ?? runtime.default_timeouts_sec?.[mode] ?? fallbackTimeout);
+
+  return {
+    profile: profileName,
+    model,
+    reasoning_effort: reasoningEffort,
+    reasoning_summary: reasoningSummary,
+    timeout_sec: timeoutSec,
+  };
+}
+
+/**
+ * Determine authentication strategy without exposing or logging API key secrets.
+ */
+export function resolveAuthStrategy({ runtime = {}, order = {}, quotaStatus = null, env = process.env }) {
+  const policy = normalizeRuntimePolicy(runtime);
+  const auth = policy.auth;
+  const authMode = order.auth_mode !== undefined && order.auth_mode !== null
+    ? String(order.auth_mode)
+    : 'auto';
+
+  if (!VALID_AUTH_MODES.has(authMode)) {
+    throw new Error(`Invalid auth_mode '${authMode}': expected 'auto', 'chatgpt', or 'api_key'`);
+  }
+
+  const rawKey = env?.[auth.api_key_env_var];
+  const apiKeyPresent = typeof rawKey === 'string' && rawKey.trim().length > 0;
+
+  if (authMode === 'api_key') {
+    if (auth.primary !== 'api_key' && auth.allow_api_key_fallback !== true) {
+      throw new Error(
+        'API key auth is disabled in runtime.json (set auth.allow_api_key_fallback=true or auth.primary="api_key" to enable)'
+      );
+    }
+    if (!apiKeyPresent) {
+      throw new Error(`API key env var '${auth.api_key_env_var}' is not set`);
+    }
+    return {
+      method: 'api_key',
+      forced_login_method: 'api',
+      api_key_env_var: auth.api_key_env_var,
+      fallback_used: auth.primary !== 'api_key',
+      reason: 'explicit_api_key',
+    };
+  }
+
+  if (authMode === 'chatgpt') {
+    return {
+      method: 'chatgpt',
+      forced_login_method: 'chatgpt',
+      api_key_env_var: null,
+      fallback_used: false,
+      reason: 'explicit_chatgpt',
+    };
+  }
+
+  // auto mode
+  if (auth.primary === 'api_key') {
+    if (!apiKeyPresent) {
+      throw new Error(`API key env var '${auth.api_key_env_var}' is not set`);
+    }
+    return {
+      method: 'api_key',
+      forced_login_method: 'api',
+      api_key_env_var: auth.api_key_env_var,
+      fallback_used: false,
+      reason: 'primary_api_key',
+    };
+  }
+
+  if (quotaStatus?.in_cooldown && auth.allow_api_key_fallback && apiKeyPresent) {
+    return {
+      method: 'api_key',
+      forced_login_method: 'api',
+      api_key_env_var: auth.api_key_env_var,
+      fallback_used: true,
+      reason: 'chatgpt_cooldown_fallback',
+    };
+  }
+
+  return {
+    method: 'chatgpt',
+    forced_login_method: 'chatgpt',
+    api_key_env_var: null,
+    fallback_used: false,
+    reason: 'primary_chatgpt',
+  };
+}
+
+export function quotaStatePath(stateDir) {
+  return path.join(stateDir, 'quota_state.json');
+}
+
+function clampCooldownSec(sec, defaultSec) {
+  if (!Number.isFinite(sec) || sec <= 0) return defaultSec;
+  return Math.max(MIN_COOLDOWN_SEC, Math.min(MAX_COOLDOWN_SEC, Math.round(sec)));
+}
+
+/**
+ * Parse retry/reset duration hints (e.g. "1h 30m", "15 minutes", "90 seconds") from rate-limit text.
+ */
+export function parseRetryAfterSec(errorText, defaultSec = DEFAULT_QUOTA.default_cooldown_sec) {
+  const safeDefault = clampCooldownSec(Number(defaultSec), DEFAULT_QUOTA.default_cooldown_sec);
+  if (typeof errorText !== 'string' || !errorText.trim()) return safeDefault;
+
+  let totalSec = 0;
+  let matched = false;
+
+  const hMatch = errorText.match(/(\d+)\s*(?:hours?|hrs?|h)\b/i);
+  if (hMatch) {
+    totalSec += Number(hMatch[1]) * 3600;
+    matched = true;
+  }
+  const mMatch = errorText.match(/(\d+)\s*(?:minutes?|mins?|m)\b/i);
+  if (mMatch) {
+    totalSec += Number(mMatch[1]) * 60;
+    matched = true;
+  }
+  const sMatch = errorText.match(/(\d+)\s*(?:seconds?|secs?|s)\b/i);
+  if (sMatch) {
+    totalSec += Number(sMatch[1]);
+    matched = true;
+  }
+
+  if (!matched || totalSec <= 0) return safeDefault;
+  return clampCooldownSec(totalSec, safeDefault);
+}
+
+function emptyQuotaState() {
+  return {
+    version: 1,
+    chatgpt_cooldown_until: null,
+    last_rate_limit_at: null,
+    last_rate_limit_task_id: null,
+    last_rate_limit_reason: null,
+    consecutive_rate_limits: 0,
+    recent_runs: [],
+  };
+}
+
+export function readQuotaState(stateDir) {
+  const p = quotaStatePath(stateDir);
+  if (!fs.existsSync(p)) return emptyQuotaState();
+  try {
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return emptyQuotaState();
+    return {
+      version: 1,
+      chatgpt_cooldown_until: typeof parsed.chatgpt_cooldown_until === 'string' ? parsed.chatgpt_cooldown_until : null,
+      last_rate_limit_at: typeof parsed.last_rate_limit_at === 'string' ? parsed.last_rate_limit_at : null,
+      last_rate_limit_task_id: typeof parsed.last_rate_limit_task_id === 'string' ? parsed.last_rate_limit_task_id : null,
+      last_rate_limit_reason: typeof parsed.last_rate_limit_reason === 'string' ? parsed.last_rate_limit_reason : null,
+      consecutive_rate_limits: Number.isFinite(Number(parsed.consecutive_rate_limits))
+        ? Number(parsed.consecutive_rate_limits)
+        : 0,
+      recent_runs: Array.isArray(parsed.recent_runs) ? parsed.recent_runs.slice(-MAX_RECENT_RUNS) : [],
+    };
+  } catch {
+    return emptyQuotaState();
+  }
+}
+
+function computeQuotaStatusFromState(state, nowMs = Date.now()) {
+  let cooldownUntilMs = null;
+  if (state.chatgpt_cooldown_until) {
+    const parsed = Date.parse(state.chatgpt_cooldown_until);
+    if (Number.isFinite(parsed)) cooldownUntilMs = parsed;
+  }
+  const inCooldown = Boolean(cooldownUntilMs !== null && cooldownUntilMs > nowMs);
+  const remainingSec = inCooldown ? Math.ceil((cooldownUntilMs - nowMs) / 1000) : 0;
+
+  const cutoffMs = nowMs - DAY_MS;
+  const totals24h = {
+    runs: 0,
+    rate_limited_runs: 0,
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  };
+
+  for (const r of state.recent_runs || []) {
+    const t = Date.parse(r?.at);
+    if (!Number.isFinite(t) || t < cutoffMs) continue;
+    totals24h.runs += 1;
+    if (r.status === 'rate_limited') totals24h.rate_limited_runs += 1;
+    const u = r.usage;
+    if (u && typeof u === 'object') {
+      totals24h.input_tokens += Number(u.input_tokens || 0);
+      totals24h.cached_input_tokens += Number(u.cached_input_tokens || 0);
+      totals24h.output_tokens += Number(u.output_tokens || 0);
+    }
+  }
+
+  return {
+    in_cooldown: inCooldown,
+    cooldown_remaining_sec: remainingSec,
+    chatgpt_cooldown_until: inCooldown ? state.chatgpt_cooldown_until : null,
+    last_rate_limit_at: state.last_rate_limit_at,
+    last_rate_limit_task_id: state.last_rate_limit_task_id,
+    last_rate_limit_reason: state.last_rate_limit_reason,
+    consecutive_rate_limits: state.consecutive_rate_limits,
+    totals_24h: totals24h,
+  };
+}
+
+export function getQuotaStatus(stateDir, nowMs = Date.now()) {
+  const state = readQuotaState(stateDir);
+  return computeQuotaStatusFromState(state, nowMs);
+}
+
+/**
+ * Record task execution outcome and update ChatGPT cooldown circuit breaker state.
+ */
+export function recordRunOutcome(stateDir, entry, runtime = null, nowMs = Date.now()) {
+  const state = readQuotaState(stateDir);
+  const policy = normalizeRuntimePolicy(runtime || {});
+  const atIso = new Date(nowMs).toISOString();
+
+  state.recent_runs.push({
+    task_id: entry.task_id || null,
+    at: atIso,
+    mode: entry.mode || null,
+    profile: entry.profile || null,
+    auth_method: entry.auth_method || 'chatgpt',
+    status: entry.status || 'unknown',
+    duration_ms: Number.isFinite(Number(entry.duration_ms)) ? Number(entry.duration_ms) : null,
+    usage: entry.usage || null,
+  });
+  if (state.recent_runs.length > MAX_RECENT_RUNS) {
+    state.recent_runs = state.recent_runs.slice(-MAX_RECENT_RUNS);
+  }
+
+  if (entry.auth_method === 'chatgpt') {
+    if (entry.status === 'rate_limited') {
+      const cooldownSec = parseRetryAfterSec(
+        entry.error_summary || '',
+        policy.quota.default_cooldown_sec
+      );
+      state.consecutive_rate_limits = Number(state.consecutive_rate_limits || 0) + 1;
+      state.last_rate_limit_at = atIso;
+      state.last_rate_limit_task_id = entry.task_id || null;
+      state.last_rate_limit_reason = String(entry.error_summary || 'rate_limited').slice(0, 300);
+      state.chatgpt_cooldown_until = new Date(nowMs + cooldownSec * 1000).toISOString();
+    } else if (entry.status === 'succeeded_pending_verify' || entry.status === 'verified_ready_to_apply') {
+      state.chatgpt_cooldown_until = null;
+      state.consecutive_rate_limits = 0;
+    }
+  }
+
+  atomicWriteJson(quotaStatePath(stateDir), state);
+  return computeQuotaStatusFromState(state, nowMs);
+}
+
+export function clearQuotaCooldown(stateDir, nowMs = Date.now()) {
+  const state = readQuotaState(stateDir);
+  state.chatgpt_cooldown_until = null;
+  state.consecutive_rate_limits = 0;
+  atomicWriteJson(quotaStatePath(stateDir), state);
+  return computeQuotaStatusFromState(state, nowMs);
+}

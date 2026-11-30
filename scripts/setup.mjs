@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { assertDirRealNoLinks, normalizeRelPath } from '../src/path-guard.mjs';
+import { DEFAULT_AUTH, DEFAULT_PROFILES, DEFAULT_QUOTA } from '../src/policy.mjs';
 import { atomicWriteJson, validateTaskId } from '../src/workspace-manager.mjs';
 
 function runDirect(cmd, args, opts = {}) {
@@ -228,6 +229,15 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null } = {}) {
     default_reasoning_effort: prevRuntime.default_reasoning_effort || 'xhigh',
     default_reasoning_summary: prevRuntime.default_reasoning_summary || 'detailed',
     default_timeouts_sec: prevRuntime.default_timeouts_sec || { review: 300, implement: 900 },
+    profiles: prevRuntime.profiles || DEFAULT_PROFILES,
+    auth: {
+      primary: prevRuntime.auth?.primary || DEFAULT_AUTH.primary,
+      allow_api_key_fallback: prevRuntime.auth?.allow_api_key_fallback ?? DEFAULT_AUTH.allow_api_key_fallback,
+      api_key_env_var: prevRuntime.auth?.api_key_env_var || DEFAULT_AUTH.api_key_env_var,
+    },
+    quota: {
+      default_cooldown_sec: prevRuntime.quota?.default_cooldown_sec || DEFAULT_QUOTA.default_cooldown_sec,
+    },
     proxy_url: prevRuntime.proxy_url ?? null,
     state_dir: prevRuntime.state_dir || path.join(repoRoot, 'state'),
   };

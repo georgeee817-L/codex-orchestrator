@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalizeRuntimePolicy } from './policy.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +39,7 @@ export function loadRuntimeConfig(opts = {}) {
   const stateDir = typeof opts === 'object' && opts?.stateDir
     ? path.resolve(opts.stateDir)
     : path.resolve(cfg.state_dir || path.join(ORCH_ROOT, 'state'));
+  const policy = normalizeRuntimePolicy(cfg);
   return {
     ...cfg,
     state_dir: stateDir,
@@ -45,6 +47,7 @@ export function loadRuntimeConfig(opts = {}) {
       review: Number(cfg.default_timeouts_sec?.review || 300),
       implement: Number(cfg.default_timeouts_sec?.implement || 900),
     },
+    ...policy,
   };
 }
 

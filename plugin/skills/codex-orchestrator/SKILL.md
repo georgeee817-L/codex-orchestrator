@@ -10,33 +10,60 @@ Use the `codex-orchestrator` MCP tools (or `node src/cli.mjs`) to collaborate wi
 ## Core Tools
 
 1. `codex_list_projects` — check registered `project_id`s, root paths, allowed modes, whitelisted test binaries, and `shared_readonly_dirs`.
-2. `codex_review` — read-only GPT review (`--sandbox read-only`, default `xhigh`). Never modifies repository files.
-3. `codex_implement` — isolated `git worktree` implementation (`--sandbox workspace-write`), followed automatically by independent filesystem-vs-baseline audit and snapshot `verify_commands`.
+2. `codex_review` — read-only GPT review (`--sandbox read-only`, supports `profile: "light" | "standard" | "deep"`, defaults to `xhigh`). Never modifies repository files.
+3. `codex_implement` — isolated `git worktree` implementation (`--sandbox workspace-write`, supports `profile`, `auth_mode`, `ignore_cooldown`), followed automatically by independent filesystem-vs-baseline audit and snapshot `verify_commands`.
 4. `codex_apply` — transactional allowlist-only patch application to the target repo (refuses drift, gitignored collisions, or unverified tasks).
 5. `codex_integrate` — runs real cross-module `integration_cases` on an isolated snapshot and verifies `candidate_digest`.
 6. `codex_status` / `codex_cancel` — inspect state (plus `live_progress` while running) or terminate an active Codex process tree cleanly.
-7. `codex_doctor` / `codex_cleanup` — run non-destructive health diagnostics or safely prune finished/applied worktrees (never touches `running` or `unknown_needs_reconcile`).
+7. `codex_doctor` / `codex_cleanup` — run non-destructive health diagnostics (including auth/quota cooldown & 24h usage) or safely prune finished/applied worktrees (never touches `running` or `unknown_needs_reconcile`).
+
+## Pre-flight Capability Routing (Antigravity Controller)
+
+Before dispatching any `codex_review` or `codex_implement` call, Antigravity MUST perform a zero-cost pre-flight routing assessment (never burn an extra GPT call just to pick a profile):
+
+| Tier | Profile | Effort / Timeout | Use When |
+| :--- | :--- | :--- | :--- |
+| **L0: Skip GPT** | — | — | Quick file lookups, doc/comment tweaks, deterministic <=10-line edits, or running local tests to diagnose trivial errors |
+| **L1: Light** | `profile: "light"` | `medium` / 180s–300s | Locked-contract routine modules, unit test additions, single-point `rework` fixes, lightweight code checks |
+| **L2: Standard** | `profile: "standard"` | `high` / 300s–600s | 2–4 file module implementations, normal design/code reviews, typical state machines & edge cases |
+| **L3: Deep** | `profile: "deep"` | `xhigh` / 480s–900s | **Stage 2 high-stakes blind reviews**, auth/permission/concurrency/rollback logic, red-team audits, root-cause investigations, Stage 5 final release sign-off |
+
+- **State the routing choice**: In a brief sentence before calling `codex_review` or `codex_implement`, explain which `profile` was chosen and why.
+- **Tag module risk once in Stage 2**: On multi-module projects, ask GPT during the Stage 2 architecture review to tag each planned module's risk level (`high` / `medium` / `low`) so Stage 4 dispatches map directly (`high -> deep`, `medium -> standard`, `low -> light`) without extra planning calls.
 
 ## 5-Stage Engineering Loop
 
 1. **Stage 1 (Prototype & Scope)**: Align requirements, constraints, and rough architecture with the user before calling Codex.
 2. **Stage 2 (Adversarial Design Review)**:
-   - For **high-stakes decisions** (permissions, contracts, architecture), run a **blind review first**: give `codex_review` only goals, constraints, and acceptance criteria to propose independent options before showing Antigravity's draft.
-   - For normal modules, ask `codex_review` to hunt concrete edge cases, race conditions, and contract mismatches.
+   - For **high-stakes decisions** (permissions, contracts, architecture), run a **blind review first**: give `codex_review` (`profile: "deep"`) only goals, constraints, and acceptance criteria to propose independent options before showing Antigravity's draft.
+   - For multi-module plans, have GPT tag module risk (`high` / `medium` / `low`) for Stage 4 routing.
+   - For normal modules, ask `codex_review` (`profile: "standard"` or `"light"`) to hunt concrete edge cases, race conditions, and contract mismatches.
 3. **Stage 3 (Finalize Contracts & Module Plan)**: Synthesize both perspectives into exact interfaces, per-module `allowed_changes`, unit `verify_commands`, and cross-module `integration_cases`. Get user sign-off.
 4. **Stage 4 (Module-by-Module Implementation & Gate)**:
-   - Dispatch **1–4 tightly related files** per `codex_implement` order with explicit interface contracts and boundaries.
+   - Dispatch **1–4 tightly related files** per `codex_implement` order with the routed `profile`, explicit interface contracts, and boundaries.
    - Only call `codex_apply` after `status === "verified_ready_to_apply"`.
    - On failure (`verify_failed` / `failed` / `timed_out`), rework with `rework: true` and the saved `session_id` (capped at `max_code_retries: 2` per work order). Escalate to the user after 2 failed code retries.
 5. **Stage 5 (Cross-Module Integration Gate & Final Review)**:
    - Run `codex_integrate` across the combined modules using real end-to-end integration tests (never mock-only).
-   - Optionally run one final read-only `codex_review` on the combined diff before reporting completion.
+   - Optionally run one final read-only `codex_review` (`profile: "deep"`) on the combined diff before reporting completion.
    - Periodically run `codex_cleanup` after modules are applied to keep `state/workspaces/` tidy.
+
+## Quota Exhaustion & Fallback Ladder
+
+If a call returns `status === "rate_limited"` or `cooldown_blocked: true`:
+
+- **Never count quota blocks as code retries** and do not blindly retry the same command in a loop.
+- **Tier 1 (Single Tier Downgrade — optional)**: Only if the error clearly indicates tier/model-specific throttling (not account-wide exhaustion), try **at most once** with `profile: "light"` and `ignore_cooldown: true`. Otherwise skip straight to Tier 2.
+- **Tier 2 (Primary Fallback — Degraded Local Mode, $0 extra)**:
+  - **Stage 4 modules**: Antigravity implements the module directly while strictly respecting the planned `allowed_changes` scope, then executes the exact same local `verify_commands` and `codex_integrate` gate.
+  - **Stage 2 reviews**: For medium/low-risk modules, spawn an isolated Antigravity blind `research`/`self` subagent (given only goals, constraints, and acceptance criteria). For **high-stakes** security/permission/architecture decisions, record them in a `pending_gpt_reviews` list to back-fill with GPT once ChatGPT Plus cooldown expires.
+- **Tier 3 (Optional Opt-In API Key Fallback — disabled by default)**:
+  - `runtime.json` defaults to `auth: { primary: "chatgpt", allow_api_key_fallback: false, api_key_env_var: "OPENAI_API_KEY" }`.
+  - If the user explicitly enables `allow_api_key_fallback: true` and exports `OPENAI_API_KEY`, the orchestrator automatically fails over once per rate-limited task to `forced_login_method="api"` (or honors `auth_mode: "api_key"`).
 
 ## Guardrails & Quota Rules
 
-- **Skip GPT for trivial tasks**: Do not call Codex for quick questions, file lookups, or 3–5 line edits Antigravity can do directly.
-- **Never count auth/quota errors as code retries**: If status is `auth_required`, ask the user to run `codex login`. If `rate_limited`, stop retrying immediately and either wait or continue in Antigravity.
+- **Never count auth/quota errors as code retries**: If `auth_required`, ask the user to run `codex login`.
 - **Never bypass project registration**: If a target repo is not in `codex_list_projects`, ask the user for approval first, then register it with `node scripts/setup.mjs register <project_id> <root_path> [--modes review,implement,integrate] [--bin <abs_exe>] [--shared-dep node_modules]`.
 - **Never execute unapproved commands**: `verify_commands` and `integration_cases` must reference absolute executable paths registered in the project's `allowed_command_bins`.
 - **Preserve failed/reconcile workspaces**: Never force-unlock `unknown_needs_reconcile` without inspecting the workspace and confirming no Codex child process remains alive.

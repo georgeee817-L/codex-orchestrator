@@ -55,6 +55,18 @@ npm test
 
 ---
 
+## Capability Profiles, Quota Cooldown & Auth Fallback (v1.1)
+
+- **Capability Routing Profiles (`light` | `standard` | `deep`)**: Instead of running every task at `xhigh`, orders can pass `profile` (`light` = `medium`, `standard` = `high`, `deep` = `xhigh`; configured in `config/runtime.json`). Explicit `model`, `reasoning_effort`, or `timeout_sec` fields override profile defaults.
+- **Quota Circuit Breaker & 24h Tracking**: `state/quota_state.json` tracks 24h token usage and arms a temporary ChatGPT cooldown when `429 / rate_limited` occurs (`cooldown_blocked: true` short-circuits repeat hits). Inspect or clear early with:
+  ```bash
+  node src/cli.mjs quota
+  node src/cli.mjs quota --reset
+  ```
+- **Tier 3 API Key Fallback Switch (Opt-In, Disabled by Default)**: `config/runtime.example.json` defaults to `auth: { primary: "chatgpt", allow_api_key_fallback: false, api_key_env_var: "OPENAI_API_KEY" }` so the API fallback requires explicit configuration. Maintainers or CI users who want automatic API fallback can set `allow_api_key_fallback: true` and export `OPENAI_API_KEY`.
+
+---
+
 ## Using with Antigravity
 
 `node scripts/setup.mjs` automatically renders `plugin/` into `~/.gemini/config/plugins/codex-orchestrator/` with:
