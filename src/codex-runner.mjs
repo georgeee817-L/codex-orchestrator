@@ -335,7 +335,11 @@ export async function runCodex({
     const triggerKill = (reason) => {
       if (terminatedReason || settled) return;
       terminatedReason = reason;
-      treeKillConfirmed = child.exitCode === null && child.signalCode === null && killProcessTree(child.pid).ok;
+      if (child.exitCode === null && child.signalCode === null) {
+        const kill = killProcessTree(child.pid);
+        treeKillConfirmed = kill.ok;
+        if (!kill.ok) errorMessages.push(`Could not confirm process-tree termination: ${kill.stderr || kill.reason || kill.status || 'unknown reason'}`);
+      }
       killGraceTimer = setTimeout(() => {
         try { child.stdout?.destroy(); } catch {}
         try { child.stderr?.destroy(); } catch {}

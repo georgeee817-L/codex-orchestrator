@@ -44,12 +44,18 @@ process.stdin.on('end', () => {
     process.exit(1);
   } else if (scenario === 'hang_with_child') {
     const probe = process.env.MOCK_PROBE_FILE;
-    const childCode = \`
-      const fs = require('node:fs');
-      setInterval(() => fs.appendFileSync(\${JSON.stringify(probe)}, 'tick\\n'), 50);
-    \`;
-    spawn(process.execPath, ['-e', childCode], { stdio: 'ignore' });
-    setInterval(() => {}, 1000);
+    const childCode = [
+      'const fs = require("node:fs")',
+      'const probe = process.argv[1]',
+      'setTimeout(() => process.exit(0), 8000).unref()',
+      'setInterval(() => {',
+      '  if (fs.existsSync(probe + ".stop")) process.exit(0)',
+      '  fs.appendFileSync(probe, "tick")',
+      '}, 50)',
+    ].join('\\n');
+    spawn(process.execPath, ['-e', childCode, probe], { stdio: 'ignore' });
+    setTimeout(() => process.exit(0), 8000).unref();
+    setInterval(() => { if (fs.existsSync(probe + '.stop')) process.exit(0); }, 50);
   }
 });
 `;
@@ -157,73 +163,75 @@ test('M3: UTF-8 stdin, transient 429 + turn.completed succeeds, turn.failed/empt
   }
 });
 
-test('M3: timeout kills entire Windows process tree so grandchild stops writing', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm3-kill-'));
+function setupTreeFixture(t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm3-tree-'));
   const probeFile = path.join(tmp, 'probe.txt');
-  try {
-    const mockPath = writeMockCodex(tmp);
-    const mockRuntime = {
+  const mockPath = writeMockCodex(tmp);
+  t.after(async () => {
+    fs.unwatchFile(probeFile);
+    fs.writeFileSync(`${probeFile}.stop`, '');
+    await new Promise(resolve => setTimeout(resolve, 150));
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  });
+  return {
+    tmp,
+    probeFile,
+    runtime: {
       ...realRuntime,
       codex_exe: realRuntime.node_exe,
       codex_prefix_args: [mockPath],
       codex_env_extra: { MOCK_SCENARIO: 'hang_with_child', MOCK_PROBE_FILE: probeFile },
-    };
+    },
+  };
+}
 
-    const res = await runCodex({
-      runtime: mockRuntime,
-      order: { task_id: 'T-M3-TIMEOUT', mode: 'review', base_commit: 'abc1234', timeout_sec: 0.4 },
-      sandboxMode: 'read-only',
-      workspaceDir: tmp,
-      promptText: 'hang',
-    });
-    assert.equal(res.status, 'timed_out');
+async function assertTreeStopped(probeFile, result) {
+  assert.equal(fs.existsSync(probeFile), true, 'Child did not start writing its heartbeat');
+  const sizeAfterExit = fs.statSync(probeFile).size;
+  assert.ok(sizeAfterExit > 0, 'Heartbeat file is empty');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(fs.statSync(probeFile).size, sizeAfterExit, `Child kept writing (${result.status}): ${result.error_summary}`);
+}
 
-    const sizeRightAfter = fs.existsSync(probeFile) ? fs.statSync(probeFile).size : 0;
-    await new Promise((r) => setTimeout(r, 300));
-    const sizeLater = fs.existsSync(probeFile) ? fs.statSync(probeFile).size : 0;
-    assert.equal(sizeLater, sizeRightAfter, 'Grandchild process kept writing after tree kill!');
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+test('M3: timeout stops an observed child heartbeat', async t => {
+  const { tmp, probeFile, runtime } = setupTreeFixture(t);
+  const res = await runCodex({
+    runtime,
+    order: { task_id: 'T-M3-TIMEOUT', mode: 'review', base_commit: 'abc1234', timeout_sec: 2 },
+    sandboxMode: 'read-only',
+    workspaceDir: tmp,
+    promptText: 'hang',
+  });
+  await assertTreeStopped(probeFile, res);
+  assert.equal(res.status, 'timed_out', res.error_summary);
 });
 
-test('M3: AbortSignal cancels execution and validates resume preconditions', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm3-abort-'));
-  const probeFile = path.join(tmp, 'probe.txt');
-  try {
-    const mockPath = writeMockCodex(tmp);
-    const mockRuntime = {
-      ...realRuntime,
-      codex_exe: realRuntime.node_exe,
-      codex_prefix_args: [mockPath],
-      codex_env_extra: { MOCK_SCENARIO: 'hang_with_child', MOCK_PROBE_FILE: probeFile },
-    };
+test('M3: AbortSignal stops an observed child heartbeat and validates resume preconditions', async t => {
+  const { tmp, probeFile, runtime } = setupTreeFixture(t);
+  const ac = new AbortController();
+  fs.watchFile(probeFile, { interval: 20 }, stat => {
+    if (stat.size > 0) ac.abort();
+  });
+  const res = await runCodex({
+    runtime,
+    order: { task_id: 'T-M3-ABORT', mode: 'review', base_commit: 'abc1234', timeout_sec: 3 },
+    sandboxMode: 'read-only',
+    workspaceDir: tmp,
+    promptText: 'hang',
+    signal: ac.signal,
+  });
+  await assertTreeStopped(probeFile, res);
+  assert.equal(res.status, 'cancelled', res.error_summary);
 
-    const ac = new AbortController();
-    setTimeout(() => ac.abort(), 300);
-    const res = await runCodex({
-      runtime: mockRuntime,
-      order: { task_id: 'T-M3-ABORT', mode: 'review', base_commit: 'abc1234', timeout_sec: 30 },
-      sandboxMode: 'read-only',
+  await assert.rejects(
+    () => runCodex({
+      runtime,
+      order: { task_id: 'T-M3-RES', mode: 'implement', base_commit: 'abc1234', session_id: 'thr-1' },
+      sandboxMode: 'workspace-write',
       workspaceDir: tmp,
-      promptText: 'hang',
-      signal: ac.signal,
-    });
-    assert.equal(res.status, 'cancelled');
-
-    await assert.rejects(
-      () =>
-        runCodex({
-          runtime: mockRuntime,
-          order: { task_id: 'T-M3-RES', mode: 'implement', base_commit: 'abc1234', session_id: 'thr-1' },
-          sandboxMode: 'workspace-write',
-          workspaceDir: tmp,
-          promptText: 'retry',
-          prevRecord: { session_id: 'thr-1', workspace_dir: 'D:\\other', base_commit: 'abc1234', mode: 'implement' },
-        }),
-      /workspace mismatch/
-    );
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+      promptText: 'retry',
+      prevRecord: { session_id: 'thr-1', workspace_dir: 'D:\\other', base_commit: 'abc1234', mode: 'implement' },
+    }),
+    /workspace mismatch/
+  );
 });
