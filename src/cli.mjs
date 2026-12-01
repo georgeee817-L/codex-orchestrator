@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  computeWindowDelta,
+  detectOverlappingChatgptAttempt,
+  normalizeAccountWindow,
+  readAccountRateLimits,
+} from './account-quota.mjs';
 import { runCodex } from './codex-runner.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
@@ -29,7 +35,7 @@ import {
   sanitizeValue,
   writeAttemptDetail,
 } from './summary.mjs';
-import { estimateOrderUsage } from './usage-estimate.mjs';
+import { estimateOrderUsage, estimateProjectMilestones } from './usage-estimate.mjs';
 import {
   applyVerifiedChanges,
   verifyWorkspaceCandidate,
@@ -417,6 +423,10 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       baseRecord.launch_count += 1;
       baseRecord.run_attempts.push(attempt);
       writeTaskRecord(stateDir, baseRecord);
+      const shouldSampleWindow = Boolean(policy.quota.sample_account_window && auth.method === 'chatgpt');
+      const beforeAccountSnap = shouldSampleWindow
+        ? await readAccountRateLimits({ runtime, apiKeyEnvVar: policy.auth.api_key_env_var })
+        : null;
       let result;
       try {
         result = await runCodex({
@@ -451,6 +461,21 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         usage_source: result.usage ? 'codex_exec_json' : null,
         session_id: result.session_id,
       });
+      if (shouldSampleWindow && beforeAccountSnap?.ok) {
+        const afterAccountSnap = await readAccountRateLimits({ runtime, apiKeyEnvVar: policy.auth.api_key_env_var });
+        if (afterAccountSnap?.ok) {
+          const concurrentDetected = detectOverlappingChatgptAttempt(stateDir, {
+            currentTaskId: order.task_id,
+            currentAttemptId: attempt.id,
+            intervalStartIso: beforeAccountSnap.sampled_at,
+            intervalEndIso: afterAccountSnap.sampled_at,
+          });
+          attempt.account_window_delta = computeWindowDelta(beforeAccountSnap, afterAccountSnap, {
+            authMethod: auth.method,
+            concurrentDetected,
+          });
+        }
+      }
       const latest = readTaskRecord(stateDir, order.task_id);
       if (latest?.status === 'cancelled' || latest?.status === 'unknown_needs_reconcile') {
         statusToSet = latest.status;
@@ -858,13 +883,52 @@ export function executeStatusTask(taskId, { runtime, attemptId = null, compact =
   return compact ? buildCompactResult(full) : full;
 }
 
-export function executeUsageEstimate(order, { runtime, projectsConfig }) {
+export async function executeUsageEstimate(order, { runtime, projectsConfig, sampleAccount = false }) {
+  const hasMode = order.mode !== undefined && order.mode !== null;
+  const hasMilestones = order.milestones !== undefined && order.milestones !== null;
+  if (hasMode && hasMilestones) {
+    throw new Error('Provide either mode (single-order estimate) or milestones (multi-milestone estimate), not both');
+  }
+  if (!hasMode && !hasMilestones) {
+    throw new Error('Usage estimate requires mode (review|implement) or milestones array');
+  }
+
+  const policy = normalizeRuntimePolicy(runtime);
+  const quotaStatus = getQuotaStatus(runtime.state_dir);
+  let accountWindow = null;
+  if (order.account_window) {
+    accountWindow = normalizeAccountWindow(order.account_window);
+  } else if (sampleAccount === true) {
+    accountWindow = await readAccountRateLimits({ runtime, apiKeyEnvVar: policy.auth.api_key_env_var });
+  }
+
+  if (hasMilestones) {
+    const project = resolveProject(order.project_id, 'review', projectsConfig, null, runtime);
+    return estimateProjectMilestones({
+      stateDir: runtime.state_dir,
+      projectId: project.project_id,
+      milestones: order.milestones,
+      accountWindow,
+      resolveMilestoneSpec: (m) => {
+        resolveProject(order.project_id, m.mode, projectsConfig, null, runtime);
+        const prof = resolveExecutionProfile({ runtime, order: m });
+        const auth = resolveAuthStrategy({ runtime, order: m, quotaStatus });
+        return {
+          profile: prof.profile,
+          model: prof.model,
+          reasoningEffort: prof.reasoning_effort,
+          authMethod: auth.method,
+        };
+      },
+    });
+  }
+
   if (order.mode !== 'review' && order.mode !== 'implement') {
     throw new Error('Usage estimate mode must be review or implement');
   }
   const project = resolveProject(order.project_id, order.mode, projectsConfig, null, runtime);
   const profile = resolveExecutionProfile({ runtime, order });
-  const auth = resolveAuthStrategy({ runtime, order, quotaStatus: getQuotaStatus(runtime.state_dir) });
+  const auth = resolveAuthStrategy({ runtime, order, quotaStatus });
   return estimateOrderUsage({
     stateDir: runtime.state_dir,
     projectId: project.project_id,
@@ -874,6 +938,7 @@ export function executeUsageEstimate(order, { runtime, projectsConfig }) {
     model: profile.model,
     reasoningEffort: profile.reasoning_effort,
     authMethod: auth.method,
+    accountWindow,
   });
 }
 
@@ -913,18 +978,23 @@ export function executeListModels({ includeHidden = false, bundledOnly = false }
   };
 }
 
-export function executeQuotaStatus({ reset = false } = {}, { runtime }) {
+export async function executeQuotaStatus({ reset = false, liveAccount = false } = {}, { runtime }) {
   const policy = normalizeRuntimePolicy(runtime);
   const quota = reset ? clearQuotaCooldown(runtime.state_dir) : getQuotaStatus(runtime.state_dir);
   const rawKey = process.env[policy.auth.api_key_env_var];
   const apiKeyPresent = typeof rawKey === 'string' && rawKey.trim().length > 0;
+  const accountWindow = liveAccount
+    ? await readAccountRateLimits({ runtime, apiKeyEnvVar: policy.auth.api_key_env_var })
+    : null;
   return {
     quota,
+    ...(accountWindow ? { account_window: accountWindow } : {}),
     limits: {
       max_deep_runs_24h: policy.quota.max_deep_runs_24h,
       require_elevated_approval: policy.quota.require_elevated_approval,
       max_launches_per_task: policy.quota.max_launches_per_task,
       allowed_profiles: policy.quota.allowed_profiles,
+      sample_account_window: policy.quota.sample_account_window,
     },
     auth: {
       primary: policy.auth.primary,
@@ -967,7 +1037,12 @@ async function main() {
 
     if (cmd === 'estimate' && argv[1]) {
       const order = JSON.parse(fs.readFileSync(path.resolve(argv[1]), 'utf8'));
-      return print(executeUsageEstimate(order, { runtime, projectsConfig }));
+      const res = await executeUsageEstimate(order, {
+        runtime,
+        projectsConfig,
+        sampleAccount: argv.includes('--live-account'),
+      });
+      return print(res, 0);
     }
 
     if (cmd === 'verify' && argv[1]) {
@@ -1027,7 +1102,10 @@ async function main() {
     }
 
     if (cmd === 'quota') {
-      const res = executeQuotaStatus({ reset: argv.includes('--reset') }, { runtime });
+      const res = await executeQuotaStatus(
+        { reset: argv.includes('--reset'), liveAccount: argv.includes('--live-account') },
+        { runtime }
+      );
       return print(res, 0);
     }
 

@@ -171,10 +171,10 @@ const TOOLS = [
   },
   {
     name: 'codex_estimate_usage',
-    description: 'Estimate one pending work order from completed local records, or refresh the remaining token estimate using its observed usage.',
+    description: 'Estimate single-order or multi-milestone project token range and (when calibrated with account window data) ChatGPT Plus window feasibility without invoking any model.',
     inputSchema: {
       type: 'object',
-      required: ['project_id', 'mode'],
+      required: ['project_id'],
       properties: {
         project_id: { type: 'string' },
         task_id: { type: 'string' },
@@ -183,6 +183,27 @@ const TOOLS = [
         model: { type: 'string' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'] },
+        sample_account: { type: 'boolean', description: 'Set true to probe live ChatGPT account rate-limit windows via codex app-server.' },
+        account_window: { type: 'object', description: 'Optional pre-sampled account window snapshot for deterministic feasibility estimation.' },
+        milestones: {
+          type: 'array',
+          description: 'Optional list of project milestones to aggregate (mutually exclusive with top-level mode).',
+          items: {
+            type: 'object',
+            required: ['mode'],
+            properties: {
+              name: { type: 'string' },
+              mode: { type: 'string', enum: ['review', 'implement'] },
+              task_id: { type: 'string' },
+              profile: { type: 'string', enum: ['light', 'standard', 'deep'] },
+              model: { type: 'string' },
+              reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
+              auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'] },
+              count: { type: 'integer', minimum: 1, maximum: 100 },
+            },
+            additionalProperties: false,
+          },
+        },
       },
       additionalProperties: false,
     },
@@ -330,7 +351,11 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
   }
 
   if (name === 'codex_estimate_usage') {
-    return executeUsageEstimate(args, { runtime, projectsConfig });
+    return executeUsageEstimate(args, {
+      runtime,
+      projectsConfig,
+      sampleAccount: booleanFlag(args.sample_account, 'sample_account'),
+    });
   }
 
   if (name === 'codex_status') {

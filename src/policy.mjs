@@ -97,6 +97,7 @@ export const DEFAULT_QUOTA = Object.freeze({
   max_deep_runs_24h: 4,
   max_launches_per_task: null,
   allowed_profiles: null,
+  sample_account_window: false,
 });
 
 const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]*$/;
@@ -262,6 +263,10 @@ export function normalizeRuntimePolicy(cfg = {}) {
     allowedProfiles = dedup;
   }
 
+  const sampleAccountWindow = rawQuota.sample_account_window !== undefined
+    ? booleanFlag(rawQuota.sample_account_window, 'sample_account_window')
+    : DEFAULT_QUOTA.sample_account_window;
+
   return {
     profiles,
     model_aliases: modelAliases,
@@ -276,6 +281,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
       max_deep_runs_24h: maxDeepRuns24h,
       max_launches_per_task: maxLaunchesPerTask,
       allowed_profiles: allowedProfiles,
+      sample_account_window: sampleAccountWindow,
     },
   };
 }

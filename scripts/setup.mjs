@@ -325,6 +325,8 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
         prevRuntime.quota?.max_launches_per_task ?? DEFAULT_QUOTA.max_launches_per_task,
       allowed_profiles:
         prevRuntime.quota?.allowed_profiles ?? DEFAULT_QUOTA.allowed_profiles,
+      sample_account_window:
+        prevRuntime.quota?.sample_account_window ?? true,
     },
     proxy_url: prevRuntime.proxy_url ?? null,
     state_dir: prevRuntime.state_dir || path.join(repoRoot, 'state'),
