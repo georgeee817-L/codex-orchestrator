@@ -89,6 +89,7 @@ export function resolveProject(projectId, mode, projectsConfig, allowedChanges =
     allowed_modes: allowedModes,
     sandbox_mode: mode === 'review' ? 'read-only' : (entry.sandbox_mode || 'workspace-write'),
     allowed_command_bins: allowedCommandBins,
+    mcp_check_argv: entry.mcp_check_argv || [],
     allowed_prompt_roots: allowedPromptRoots,
     shared_readonly_dirs: sharedReadonlyDirs,
     normalized_changes: normalizedChanges,

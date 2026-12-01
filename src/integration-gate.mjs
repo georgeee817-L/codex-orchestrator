@@ -5,7 +5,7 @@ import path from 'node:path';
 import { runBoundedCommand } from './codex-runner.mjs';
 import { assertDirRealNoLinks, assertNoCaseCollisions, normalizeRelPath } from './path-guard.mjs';
 import { assertAllowedCommandBin } from './registry.mjs';
-import { attachSharedDirs, copyWorkspaceSnapshot } from './verifier-applier.mjs';
+import { copySharedDirs, copyWorkspaceSnapshot } from './verifier-applier.mjs';
 import { runGit } from './workspace-manager.mjs';
 
 function walkProjectTree(rootDir, skipSet, curDir = rootDir, relPrefix = '', out = []) {
@@ -28,8 +28,6 @@ function walkProjectTree(rootDir, skipSet, curDir = rootDir, relPrefix = '', out
       if (!st.isDirectory()) {
         throw new Error(`shared_readonly_dirs entry must be a directory: ${norm}`);
       }
-      out.push({ path: norm, type: 'shared_readonly_dir', size: 0, sha256: null });
-      continue;
     }
 
     if (st.isDirectory()) {
@@ -47,8 +45,8 @@ function walkProjectTree(rootDir, skipSet, curDir = rootDir, relPrefix = '', out
 
 /**
  * Compute deterministic content identity over HEAD + complete filesystem tree
- * (including tracked, untracked, and gitignored files), skipping declared
- * shared_readonly_dirs while still hashing lockfiles.
+ * (including tracked, untracked, and gitignored files), including declared
+ * dependencies and lockfiles.
  */
 export function computeCandidateIdentity({ gitExe, projectRoot, skipDirs = [] }) {
   const realRoot = assertDirRealNoLinks(projectRoot);
@@ -97,12 +95,11 @@ export async function runIntegrationGate({
   const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-int-snap-'));
   const caseResults = [];
   let allPassed = true;
-  let detachShared = () => {};
 
   try {
     copyWorkspaceSnapshot(projectRoot, snapDir, { skipDirs: sharedReadonlyDirs });
     if (sharedReadonlyDirs.length > 0) {
-      detachShared = attachSharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
+      copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
     }
     for (let i = 0; i < integrationCases.length; i++) {
       const spec = integrationCases[i];
@@ -121,7 +118,6 @@ export async function runIntegrationGate({
       });
     }
   } finally {
-    detachShared();
     fs.rmSync(snapDir, { recursive: true, force: true });
   }
 

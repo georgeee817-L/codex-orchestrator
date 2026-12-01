@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { killProcessTree, runCodex } from './codex-runner.mjs';
+import { runCodex } from './codex-runner.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
 import { confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
@@ -11,6 +11,7 @@ import {
   VALID_EFFORTS,
 } from './models.mjs';
 import {
+  booleanFlag,
   clearQuotaCooldown,
   getQuotaStatus,
   isAstraModel,
@@ -33,7 +34,6 @@ import {
   forceUnlockWorkspace,
   getGitStatusEntries,
   isPidAlive,
-  lockFilePath,
   prepareWorkspace,
   readLockHolder,
   readTaskRecord,
@@ -88,10 +88,18 @@ export function readLiveProgress(stateDir, taskId) {
   }
 }
 
+function cancelPath(stateDir, token) {
+  validateTaskId(token);
+  return path.join(stateDir, 'locks', token + '.cancel');
+}
+
 export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, onProgress = null, approveElevated = false }) {
   const absOrder = path.resolve(orderFilePath);
   const order = JSON.parse(fs.readFileSync(absOrder, 'utf8'));
-  if (approveElevated) order.approve_elevated = true;
+  for (const field of ['approve_elevated', 'rework', 'ignore_cooldown', 'allow_empty_verify', 'allow_dirty_target']) {
+    booleanFlag(order[field], field);
+  }
+  if (approveElevated === true) order.approve_elevated = true;
   validateTaskId(order.task_id);
 
   const project = resolveProject(order.project_id, order.mode, projectsConfig, order.allowed_changes, runtime);
@@ -108,6 +116,12 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
   }
 
   const runToken = lockRes.run_token;
+  const requestFile = cancelPath(stateDir, runToken);
+  const controller = new AbortController();
+  const poll = setInterval(() => {
+    if (fs.existsSync(requestFile)) controller.abort();
+  }, 150);
+  poll.unref();
   let statusToSet = 'running';
   let workspaceDir = null;
   let retryCount = 0;
@@ -286,10 +300,18 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       promptText,
       prevRecord: existing,
       auth,
+      signal: controller.signal,
       onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
       onProgress: handleProgress,
     });
 
+    if (runRes.status === 'unknown_needs_reconcile') {
+      statusToSet = runRes.status;
+      const record = { ...baseRecord, status: statusToSet, error_summary: runRes.error_summary };
+      writeTaskRecord(stateDir, record);
+      return { busy: false, idempotent: false, record };
+    }
+    updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
     let latestAfterRun = readTaskRecord(stateDir, order.task_id);
     if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
       statusToSet = latestAfterRun.status;
@@ -347,10 +369,18 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         promptText,
         prevRecord: null,
         auth: fallbackAuth,
+        signal: controller.signal,
         onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
         onProgress: handleProgress,
       });
 
+      if (runRes.status === 'unknown_needs_reconcile') {
+        statusToSet = runRes.status;
+        const record = { ...baseRecord, status: statusToSet, error_summary: runRes.error_summary };
+        writeTaskRecord(stateDir, record);
+        return { busy: false, idempotent: false, record };
+      }
+      updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
       latestAfterRun = readTaskRecord(stateDir, order.task_id);
       if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
         statusToSet = latestAfterRun.status;
@@ -441,7 +471,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     writeTaskRecord(stateDir, finalRecord);
     return { idempotent: false, busy: false, record: finalRecord };
   } catch (err) {
-    if (baseRecord) {
+    if (baseRecord && statusToSet !== 'unknown_needs_reconcile') {
       const failedRec = {
         ...baseRecord,
         status: 'failed',
@@ -450,10 +480,11 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       };
       writeTaskRecord(stateDir, failedRec);
     }
-    statusToSet = 'failed';
     throw err;
   } finally {
     try {
+      clearInterval(poll);
+      fs.rmSync(requestFile, { force: true });
       const pf = progressFilePath(stateDir, order.task_id);
       if (fs.existsSync(pf)) fs.unlinkSync(pf);
     } catch {
@@ -602,26 +633,21 @@ export function executeCancelTask(taskId, { runtime }) {
     throw new Error(`Project '${rec.project_id}' lock is held by '${holder.task_id}', not '${rec.task_id}'`);
   }
 
-  let killOk = true;
-  if (holder.codex_pid && isPidAlive(holder.codex_pid)) {
-    const k = killProcessTree(holder.codex_pid);
-    killOk = k.ok;
+  if (holder.operation !== 'run' || rec.status !== 'running' || !holder.codex_pid || !isPidAlive(holder.pid)) {
+    return { cancelled: false, reason: 'no_active_worker', record: rec };
   }
-
-  if (!killOk || isPidAlive(holder.codex_pid)) {
-    rec.status = 'unknown_needs_reconcile';
-    rec.error_summary = 'Cancel failed to confirm process tree exit';
-    rec.updated_at = new Date().toISOString();
-    writeTaskRecord(stateDir, rec);
-    return { cancelled: false, reason: 'process_tree_still_alive', record: rec };
+  const file = cancelPath(stateDir, holder.run_token);
+  try {
+    fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
   }
-
-  rec.status = 'cancelled';
-  rec.cancelled_at = new Date().toISOString();
-  writeTaskRecord(stateDir, rec);
-  const lp = lockFilePath(stateDir, rec.project_id);
-  if (fs.existsSync(lp)) fs.unlinkSync(lp);
-  return { cancelled: true, record: rec };
+  const current = readLockHolder(stateDir, rec.project_id);
+  if (current?.run_token !== holder.run_token || !current.codex_pid) {
+    fs.rmSync(file, { force: true });
+    return { cancelled: false, reason: 'worker_finished', record: readTaskRecord(stateDir, taskId) };
+  }
+  return { cancelled: false, cancel_requested: true, record: rec };
 }
 
 export function executeStatusTask(taskId, { runtime }) {
@@ -735,7 +761,7 @@ async function main() {
 
     if (cmd === 'cancel' && argv[1]) {
       const res = executeCancelTask(argv[1], { runtime });
-      return print(res, res.cancelled ? 0 : 1);
+      return print(res, (res.cancelled || res.cancel_requested) ? 0 : 1);
     }
 
     if (cmd === 'unlock' && argv[1] && argv.includes('--force-reconciled')) {

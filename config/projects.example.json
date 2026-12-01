@@ -6,6 +6,7 @@
       "allowed_modes": ["review", "implement", "integrate"],
       "sandbox_mode": "workspace-write",
       "allowed_command_bins": ["<ABSOLUTE_PATH_TO_NODE_EXE>"],
+      "mcp_check_argv": [["<ABSOLUTE_PATH_TO_NODE_EXE>", "--test", "tests/contract.test.mjs"]],
       "allowed_prompt_roots": [
         "<ABSOLUTE_PATH_TO_ORCH_ROOT>/scratch",
         "<ABSOLUTE_PATH_TO_ORCH_ROOT>/orders"

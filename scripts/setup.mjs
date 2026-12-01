@@ -163,6 +163,10 @@ export function registerProject({
 
   const idx = cfg.projects.findIndex((p) => p.project_id === projectId);
   if (idx >= 0) {
+    const previous = cfg.projects[idx];
+    if (previous.root_path === realRoot && Array.isArray(previous.mcp_check_argv)) {
+      entry.mcp_check_argv = previous.mcp_check_argv;
+    }
     cfg.projects[idx] = entry;
   } else {
     cfg.projects.push(entry);

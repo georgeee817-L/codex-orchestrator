@@ -1,3 +1,4 @@
+import { booleanFlag } from './policy.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -69,8 +70,7 @@ const TOOLS = [
         rework: { type: 'boolean', description: 'Set true to resume/rework an existing review task.' },
         profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/medium, standard=gpt-6.2-sol/high [default workhorse, 500k ctx], deep=gpt-6.2-astra/high [~4x quota; STRICTLY restricted to high-blast-radius security/concurrency/rollback blind reviews or stubborn root-cause bugs; subject to 24h deep budget cap]). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
-        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (xhigh and max on any model) require user approval + approve_elevated=true.' },
-        approve_elevated: { type: 'boolean', description: 'Set true ONLY after explicit user approval (or direct user request) to unlock an elevated reasoning tier (xhigh or max) OR override the 24h autonomous deep/Astra budget cap.' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (xhigh and max on any model) require local CLI approval.' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 300, max 3600).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
@@ -118,8 +118,7 @@ const TOOLS = [
         max_code_retries: { type: 'integer' },
         profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Capability routing profile (light=gpt-6.2-sol/medium, standard=gpt-6.2-sol/high [default workhorse, 500k ctx], deep=gpt-6.2-astra/high [~4x quota; STRICTLY restricted to high-blast-radius security/concurrency/rollback blind reviews or stubborn root-cause bugs; subject to 24h deep budget cap]). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
-        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (xhigh and max on any model) require user approval + approve_elevated=true.' },
-        approve_elevated: { type: 'boolean', description: 'Set true ONLY after explicit user approval (or direct user request) to unlock an elevated reasoning tier (xhigh or max) OR override the 24h autonomous deep/Astra budget cap.' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (xhigh and max on any model) require local CLI approval.' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 900, max 3600).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
@@ -178,7 +177,7 @@ const TOOLS = [
   },
   {
     name: 'codex_cancel',
-    description: 'Cancel an active Codex task, terminate its Windows process tree, preserve the workspace, and release the lock if confirmed dead.',
+    description: 'Request cancellation from the current run owner. Poll codex_status for the terminal result.',
     inputSchema: {
       type: 'object',
       required: ['task_id'],
@@ -221,6 +220,16 @@ function resolveHeadSha(runtime, projectRoot) {
   return res.stdout.trim();
 }
 
+export function checkRegisteredCommands(commands, registered = []) {
+  if (!Array.isArray(commands) || !commands.length) throw new Error('At least one registered check is required');
+  for (const check of commands) {
+    if (!Array.isArray(check?.argv) || !check.argv.length || !check.argv.every(arg => typeof arg === 'string') ||
+        !registered.some(argv => JSON.stringify(argv) === JSON.stringify(check.argv))) {
+      throw new Error('Check argv must exactly match an entry in project mcp_check_argv');
+    }
+  }
+}
+
 async function dispatchTool(name, args, configOpts, onProgress = null) {
   const runtime = loadRuntimeConfig(configOpts);
   const projectsConfig = loadProjectsConfig(configOpts);
@@ -233,6 +242,7 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
         allowed_modes: p.allowed_modes,
         sandbox_mode: p.sandbox_mode || 'workspace-write',
         allowed_command_bins: p.allowed_command_bins || [],
+        mcp_check_argv: p.mcp_check_argv || [],
         shared_readonly_dirs: p.shared_readonly_dirs || [],
       })),
     };
@@ -240,7 +250,7 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
 
   if (name === 'codex_list_models') {
     return executeListModels(
-      { includeHidden: Boolean(args.include_hidden), bundledOnly: Boolean(args.bundled_only) },
+      { includeHidden: booleanFlag(args.include_hidden, 'include_hidden'), bundledOnly: booleanFlag(args.bundled_only, 'bundled_only') },
       { runtime }
     );
   }
@@ -249,6 +259,11 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
     const mode = name === 'codex_review' ? 'review' : 'implement';
     validateTaskId(args.task_id);
     const project = resolveProject(args.project_id, mode, projectsConfig, args.allowed_changes || null, runtime);
+    if (booleanFlag(args.approve_elevated, 'approve_elevated')) {
+      throw new Error('Elevated approval requires a locally approved CLI order');
+    }
+    if (booleanFlag(args.allow_empty_verify, 'allow_empty_verify')) throw new Error('MCP requires verification');
+    if (mode === 'implement') checkRegisteredCommands(args.verify_commands, project.mcp_check_argv);
     const baseCommit = args.base_commit || resolveHeadSha(runtime, project.root_path);
     const order = {
       task_id: args.task_id,
@@ -257,20 +272,18 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
       mode,
       base_commit: baseCommit,
       session_id: args.session_id || null,
-      rework: Boolean(args.rework),
+      rework: booleanFlag(args.rework, 'rework'),
       prompt: args.prompt,
       profile: args.profile || null,
       model: args.model || null,
       reasoning_effort: args.reasoning_effort || null,
-      approve_elevated: Boolean(args.approve_elevated),
       reasoning_summary: args.reasoning_summary || null,
       timeout_sec: args.timeout_sec ?? null,
       auth_mode: args.auth_mode || 'auto',
-      ignore_cooldown: Boolean(args.ignore_cooldown),
+      ignore_cooldown: booleanFlag(args.ignore_cooldown, 'ignore_cooldown'),
       max_code_retries: Number.isInteger(args.max_code_retries) ? args.max_code_retries : 2,
       allowed_changes: args.allowed_changes || { modify: [], create: [], delete: [] },
       verify_commands: args.verify_commands || [],
-      allow_empty_verify: Boolean(args.allow_empty_verify),
     };
     const orderPath = path.join(runtime.state_dir, 'orders', `${args.task_id}.order.json`);
     atomicWriteJson(orderPath, order);
@@ -282,6 +295,8 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
   }
 
   if (name === 'codex_integrate') {
+    const project = resolveProject(args.project_id, 'integrate', projectsConfig, null, runtime);
+    checkRegisteredCommands(args.integration_cases, project.mcp_check_argv);
     const specPath = path.join(runtime.state_dir, 'orders', `integrate-${Date.now()}.json`);
     atomicWriteJson(specPath, { integration_cases: args.integration_cases });
     return executeIntegrateProject(args.project_id, specPath, { runtime, projectsConfig });
@@ -304,8 +319,8 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
       {
         projectId: args.project_id || null,
         taskId: args.task_id || null,
-        includeFailed: Boolean(args.include_failed),
-        dryRun: Boolean(args.dry_run),
+        includeFailed: booleanFlag(args.include_failed, 'include_failed'),
+        dryRun: booleanFlag(args.dry_run, 'dry_run'),
       },
       { runtime, projectsConfig }
     );
@@ -350,7 +365,7 @@ function startMcpServer(configOpts) {
         result: {
           protocolVersion: req.params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'codex-orchestrator', version: '1.2.4' },
+          serverInfo: { name: 'codex-orchestrator', version: '1.2.5-rc.1' },
         },
       });
     }

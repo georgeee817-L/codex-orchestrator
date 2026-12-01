@@ -1,3 +1,9 @@
+export function booleanFlag(value, field) {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') throw new Error(field + ' must be a boolean');
+  return value;
+}
+
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -126,7 +132,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
     throw new Error(`Invalid auth.primary '${primary}': expected 'chatgpt' or 'api_key'`);
   }
   const allowFallback = rawAuth.allow_api_key_fallback !== undefined
-    ? Boolean(rawAuth.allow_api_key_fallback)
+    ? booleanFlag(rawAuth.allow_api_key_fallback, 'allow_api_key_fallback')
     : DEFAULT_AUTH.allow_api_key_fallback;
   const envVar = rawAuth.api_key_env_var !== undefined && rawAuth.api_key_env_var !== null
     ? String(rawAuth.api_key_env_var).trim()
@@ -145,7 +151,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
     );
   }
   const requireElevatedApproval = rawQuota.require_elevated_approval !== undefined
-    ? Boolean(rawQuota.require_elevated_approval)
+    ? booleanFlag(rawQuota.require_elevated_approval, 'require_elevated_approval')
     : DEFAULT_QUOTA.require_elevated_approval;
   const maxDeepRuns24h = rawQuota.max_deep_runs_24h !== undefined && rawQuota.max_deep_runs_24h !== null
     ? Number(rawQuota.max_deep_runs_24h)

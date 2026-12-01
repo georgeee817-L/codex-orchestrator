@@ -50,7 +50,7 @@ export function killProcessTree(pid) {
     return { ok: false, reason: 'invalid_pid' };
   }
   if (process.platform === 'win32') {
-    const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+    const res = spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], {
       encoding: 'utf8',
       shell: false,
       windowsHide: true,
@@ -58,7 +58,7 @@ export function killProcessTree(pid) {
     });
     const aliveAfter = isPidAlive(pid);
     return {
-      ok: !aliveAfter,
+      ok: !res.error && res.status === 0 && !aliveAfter,
       status: res.status ?? -1,
       alive_after: aliveAfter,
       stderr: (res.error ? String(res.error.message || res.error) : (res.stderr || '')).trim(),
@@ -200,6 +200,9 @@ export async function runCodex({
     extra: runtime.codex_env_extra || null,
   });
 
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'OPENAI_API_KEY') delete env[key];
+  }
   if (effectiveAuth.method === 'api_key') {
     const varName = effectiveAuth.api_key_env_var || 'OPENAI_API_KEY';
     const keyVal = process.env[varName];
@@ -207,11 +210,11 @@ export async function runCodex({
       throw new Error(`API key env var '${varName}' is missing or empty`);
     }
     env.OPENAI_API_KEY = keyVal;
-  } else {
-    delete env.OPENAI_API_KEY;
   }
 
   return new Promise((resolve) => {
+    const apiKey = env.OPENAI_API_KEY;
+    const redact = (value) => apiKey ? String(value).split(apiKey).join('[REDACTED]') : String(value);
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
     let child;
@@ -265,6 +268,7 @@ export async function runCodex({
     let commandExecutions = 0;
 
     let terminatedReason = null; // 'timed_out' | 'cancelled'
+    let treeKillConfirmed = false;
     let killGraceTimer = null;
     let progressTimer = null;
     let settled = false;
@@ -276,7 +280,7 @@ export async function runCodex({
       if (phase) lastPhase = phase;
       if (eventType) lastEventType = eventType;
       if (preview !== undefined && preview !== null && preview !== '') {
-        lastPreview = String(preview).replace(/\s+/g, ' ').trim().slice(0, 160);
+        lastPreview = redact(preview).replace(/\s+/g, ' ').trim().slice(0, 160);
       }
       if (!onProgress || settled) return;
       try {
@@ -323,15 +327,15 @@ export async function runCodex({
         usage,
         mcp_tool_calls: mcpToolCalls,
         command_executions: commandExecutions,
-        error_summary: errorMessages.join(' | ').slice(0, 1500),
-        stderr_tail: stderrTail.slice(-4000),
+        error_summary: redact(errorMessages.join(' | ')).slice(0, 1500),
+        stderr_tail: apiKey ? '' : stderrTail.slice(-4000),
       });
     };
 
     const triggerKill = (reason) => {
       if (terminatedReason || settled) return;
       terminatedReason = reason;
-      killProcessTree(child.pid);
+      treeKillConfirmed = child.exitCode === null && child.signalCode === null && killProcessTree(child.pid).ok;
       killGraceTimer = setTimeout(() => {
         try { child.stdout?.destroy(); } catch {}
         try { child.stderr?.destroy(); } catch {}
@@ -382,10 +386,10 @@ export async function runCodex({
       } else if (ev.type === 'turn.failed') {
         turnFailed = true;
         const msg = ev.error?.message || ev.message || 'turn.failed';
-        errorMessages.push(String(msg));
+        errorMessages.push(redact(msg));
         emitProgress('failed', 'turn.failed', String(msg));
       } else if (ev.type === 'error' && ev.message) {
-        errorMessages.push(String(ev.message));
+        errorMessages.push(redact(ev.message));
         emitProgress(lastPhase, 'error', String(ev.message));
       } else if (ev.type === 'item.started' && ev.item) {
         if (ev.item.type === 'command_execution') {
@@ -393,10 +397,10 @@ export async function runCodex({
         }
       } else if (ev.type === 'item.completed' && ev.item) {
         if (ev.item.type === 'agent_message' && typeof ev.item.text === 'string') {
-          lastAgentMessage = ev.item.text.slice(-MAX_MSG_LEN);
+          lastAgentMessage = redact(ev.item.text).slice(-MAX_MSG_LEN);
           emitProgress('responding', 'agent_message', lastAgentMessage);
         } else if (ev.item.type === 'error' && ev.item.message) {
-          errorMessages.push(String(ev.item.message));
+          errorMessages.push(redact(ev.item.message));
         } else if (ev.item.type === 'mcp_tool_call') {
           mcpToolCalls++;
         } else if (ev.item.type === 'command_execution') {
@@ -436,7 +440,7 @@ export async function runCodex({
     child.on('close', (code) => {
       if (stdoutBuf.trim()) handleJsonLine(stdoutBuf);
       if (terminatedReason) {
-        if (isPidAlive(child.pid)) {
+        if (!treeKillConfirmed || isPidAlive(child.pid)) {
           finish('unknown_needs_reconcile', code ?? -1);
         } else {
           finish(terminatedReason, code ?? -1);

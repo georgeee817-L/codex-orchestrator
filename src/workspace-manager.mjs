@@ -96,8 +96,8 @@ export function readLockHolder(stateDir, projectId) {
 }
 
 /**
- * Acquire an exclusive workspace lock via atomic temp-file + hard-link creation.
- * Eliminates empty/truncated lock files on crash and binds ownership to a unique run_token.
+ * Acquire an exclusive workspace lock via exclusive file creation.
+ * Treats incomplete lock records as busy and binds ownership to a unique run_token.
  */
 export function acquireWorkspaceLock(stateDir, projectId, taskId, operation = 'run') {
   validateTaskId(projectId);
@@ -115,14 +115,12 @@ export function acquireWorkspaceLock(stateDir, projectId, taskId, operation = 'r
     acquired_at: new Date().toISOString(),
   };
 
-  const tmpPath = `${lp}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
-
+  // Exclusive create works without hard-link support. Partial records stay locked.
+  let fd;
   try {
-    fs.linkSync(tmpPath, lp);
-    return { acquired: true, lock_path: lp, lock: payload, run_token: payload.run_token };
+    fd = fs.openSync(lp, 'wx', 0o600);
   } catch (err) {
-    if (!err || err.code !== 'EEXIST') throw err;
+    if (err.code !== 'EEXIST') throw err;
     const existing = readLockHolder(stateDir, projectId);
     const existingTask = existing?.task_id ? readTaskRecord(stateDir, existing.task_id) : null;
     return {
@@ -132,13 +130,14 @@ export function acquireWorkspaceLock(stateDir, projectId, taskId, operation = 'r
       holder: existing,
       lock_path: lp,
     };
-  } finally {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // Ignore temp cleanup errors
-    }
   }
+  try {
+    fs.writeFileSync(fd, JSON.stringify(payload, null, 2));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return { acquired: true, lock_path: lp, lock: payload, run_token: payload.run_token };
 }
 
 export function updateLockPid(stateDir, projectId, taskId, runToken, codexPid) {

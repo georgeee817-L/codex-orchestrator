@@ -45,7 +45,7 @@ cd codex-orchestrator
 node scripts/setup.mjs
 
 # 2. Register a Git repository you want Antigravity + Codex to work on
-#    (Add `--shared-dep node_modules` so isolated verification snapshots can mount local dependencies)
+#    (Add `--shared-dep node_modules` so isolated verification snapshots can copy local dependencies)
 node scripts/setup.mjs register my-app /path/to/my-app --modes review,implement,integrate --shared-dep node_modules
 
 # 3. Verify environment & tests
@@ -60,7 +60,7 @@ npm test
 ## Capability Profiles, Model Catalog, Quota Cooldown & Auth Fallback (v1.2)
 
 - **Dynamic Codex Model Catalog & Aliases (`codex_list_models` / `node src/cli.mjs models`)**: Queries `codex debug models` (with automatic `--bundled` fallback) so any model supported by your Codex CLI / ChatGPT account (`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, etc.) can be inspected and selected dynamically via `model` or shorthand `model_aliases` (`sol`, `astra`, `terra`, `luna`).
-- **GPT-6.2 Capability Routing Profiles, Strict `deep` Guard & L4 Escalation (`light` | `standard` | `deep` + `approve_elevated`)**: Follows a **Sol-First** policy: `light` (`gpt-6.2-sol`, `medium`) and `standard` (`gpt-6.2-sol`, `high`) handle routine and general architecture/module work, while `deep` (`gpt-6.2-astra`, `high`) is strictly restricted to high-blast-radius security/concurrency/rollback blind reviews or stubborn root-cause bugs and capped at `quota.max_deep_runs_24h` (default `4` per 24h). Higher-cost reasoning tiers (`xhigh` or `max` on any model) and `deep` runs beyond the 24h budget require explicit user approval via `approve_elevated: true` (`--approve-elevated` on CLI). `ultra` remains hard-blocked by policy.
+- **GPT-6.2 Capability Routing Profiles, Strict `deep` Guard & L4 Escalation (`light` | `standard` | `deep` + `approve_elevated`)**: Follows a **Sol-First** policy: `light` (`gpt-6.2-sol`, `medium`) and `standard` (`gpt-6.2-sol`, `high`) handle routine and general architecture/module work, while `deep` (`gpt-6.2-astra`, `high`) is strictly restricted to high-blast-radius security/concurrency/rollback blind reviews or stubborn root-cause bugs and capped at `quota.max_deep_runs_24h` (default `4` per 24h). Higher-cost reasoning tiers (`xhigh` or `max` on any model) and `deep` runs beyond the 24h budget require explicit user approval via a local CLI order with `--approve-elevated`. `ultra` remains hard-blocked by policy.
 - **Quota Circuit Breaker & 24h Tracking**: `state/quota_state.json` tracks 24h token usage (including `model` and `reasoning_effort`) and arms a temporary ChatGPT cooldown when `429 / rate_limited` occurs (`cooldown_blocked: true` short-circuits repeat hits). Unsupported model errors return `model_unsupported` without consuming code retries. Inspect or clear early with:
   ```bash
   node src/cli.mjs models
@@ -70,6 +70,14 @@ npm test
 - **Tier 3 API Key Fallback Switch (Opt-In, Disabled by Default)**: `config/runtime.example.json` defaults to `auth: { primary: "chatgpt", allow_api_key_fallback: false, api_key_env_var: "OPENAI_API_KEY" }` so the API fallback requires explicit configuration. Maintainers or CI users who want automatic API fallback can set `allow_api_key_fallback: true` and export `OPENAI_API_KEY`.
 
 ---
+
+## Verification permissions
+
+For MCP implementation and integration, register the exact executable and arguments of each approved check in the local project entry in `config/projects.json`. For example, add `"mcp_check_argv": [["<absolute-node-executable>", "--test", "tests/contract.test.mjs"]]` and list the same executable in `allowed_command_bins`. Read-only review works without a registered command. After running project registration again, check the local entry before dispatching work.
+
+Verification commands run as the orchestrator's Windows user. Their scripts, imports and candidate code require your trust. Use an isolated, least-privileged Windows environment for untrusted projects. A temporary working directory limits accidental edits and does not enforce OS access controls. The verifier copies declared dependency directories and rejects links in the copied tree. Large dependency trees use extra time and disk space.
+
+MCP cannot grant elevated reasoning approval or skip implementation verification. Use a local, operator-approved CLI order for elevated work. Keep task records and logs private.
 
 ## Using with Antigravity
 

@@ -254,46 +254,14 @@ export function copyWorkspaceSnapshot(srcDir, dstDir, { skipDirs = [] } = {}) {
   copyRec(realSrc, dstDir, '', true);
 }
 
-/**
- * Safely mount shared read-only dependency directories (e.g. node_modules) from
- * projectRoot into a temporary snapshot dir via junction/symlink, returning a
- * detach() function that MUST run before rmSync(snapDir) so projectRoot is untouched.
- */
-export function attachSharedDirs({ projectRoot, snapDir, sharedDirs = [] }) {
-  const mounted = [];
-  if (!sharedDirs || sharedDirs.length === 0) {
-    return () => {};
-  }
-  const realRoot = assertDirRealNoLinks(projectRoot);
+/** Copy registered dependencies into the disposable verification snapshot. */
+export function copySharedDirs({ projectRoot, snapDir, sharedDirs }) {
   for (const rel of sharedDirs) {
-    const { norm, resolved: srcDir } = assertInsideRoot(realRoot, rel);
-    if (!fs.existsSync(srcDir)) continue;
-    const st = fs.lstatSync(srcDir);
-    if (st.isSymbolicLink() || !st.isDirectory()) {
-      throw new Error(`shared_readonly_dirs entry must be a real directory: ${norm}`);
-    }
-    const dstDir = path.resolve(snapDir, ...norm.split('/'));
-    if (fs.existsSync(dstDir)) continue;
-    fs.mkdirSync(path.dirname(dstDir), { recursive: true });
-    fs.symlinkSync(srcDir, dstDir, process.platform === 'win32' ? 'junction' : 'dir');
-    mounted.push(dstDir);
+    const { resolved: srcDir } = assertInsideRoot(projectRoot, rel);
+    const { resolved: dstDir } = assertInsideRoot(snapDir, rel);
+    if (!fs.existsSync(srcDir) || fs.existsSync(dstDir)) continue;
+    copyWorkspaceSnapshot(srcDir, dstDir);
   }
-
-  return () => {
-    for (let i = mounted.length - 1; i >= 0; i--) {
-      const p = mounted[i];
-      try {
-        if (fs.existsSync(p)) {
-          const st = fs.lstatSync(p);
-          if (st.isSymbolicLink()) {
-            fs.unlinkSync(p);
-          }
-        }
-      } catch {
-        // Best-effort junction unlink before snapshot cleanup
-      }
-    }
-  };
 }
 
 /**
@@ -327,12 +295,11 @@ export async function runVerifyCommands({
   const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-verify-snap-'));
   const results = [];
   let allPassed = true;
-  let detachShared = () => {};
 
   try {
     copyWorkspaceSnapshot(workspaceDir, snapDir, { skipDirs: sharedReadonlyDirs });
     if (projectRoot && sharedReadonlyDirs.length > 0) {
-      detachShared = attachSharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
+      copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
     }
     for (let i = 0; i < verifyCommands.length; i++) {
       const spec = verifyCommands[i];
@@ -351,7 +318,6 @@ export async function runVerifyCommands({
       });
     }
   } finally {
-    detachShared();
     fs.rmSync(snapDir, { recursive: true, force: true });
   }
 
@@ -468,8 +434,8 @@ export function applyVerifiedChanges({ gitExe, projectRoot, workspaceDir, order,
         fs.writeFileSync(op.dst, op.bytes, { flag: 'wx' });
         appliedOps.push(op);
       } else if (op.kind === 'modify') {
-        const tmp = `${op.dst}.applytmp.${process.pid}.${Date.now()}`;
-        fs.writeFileSync(tmp, op.bytes);
+        const tmp = `${op.dst}.applytmp.${crypto.randomUUID()}`;
+        fs.writeFileSync(tmp, op.bytes, { flag: 'wx' });
         try {
           fs.renameSync(tmp, op.dst);
         } catch (err) {

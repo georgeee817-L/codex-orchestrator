@@ -2,6 +2,10 @@
 
 These tags reconstruct the project milestones for its first public distribution. Each entry describes the implementation at that milestone.
 
+## 1.2.5-rc.1
+
+Cancel requests are scoped to a single run. Poll task status after requesting cancellation. Verification copies dependencies, MCP checks require registered argument vectors, and API-key output is redacted. Windows process-tree termination requires further validation.
+
 ## 1.2.4
 
 Narrower deep-review criteria and a rolling 24-hour deep-run budget.
