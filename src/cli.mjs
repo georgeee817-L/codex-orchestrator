@@ -23,9 +23,7 @@ import {
 import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
 import {
   applyVerifiedChanges,
-  auditWorkspace,
-  computeAllowlistDigest,
-  runVerifyCommands,
+  verifyWorkspaceCandidate,
 } from './verifier-applier.mjs';
 import {
   acquireWorkspaceLock,
@@ -414,29 +412,14 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       if (order.mode === 'review') {
         statusToSet = 'verified_ready_to_apply';
       } else {
-        audit = auditWorkspace({
+        ({ audit, verify } = await verifyWorkspaceCandidate({
           gitExe: runtime.git_exe,
           workspaceDir,
-          order: { ...order, base_commit: ws.base_commit, allowed_changes: project.normalized_changes },
-        });
-        if (!audit.passed) {
-          statusToSet = 'verify_failed';
-        } else {
-          verify = await runVerifyCommands({
-            workspaceDir,
-            projectRoot: project.root_path,
-            sharedReadonlyDirs: project.shared_readonly_dirs,
-            verifyCommands: order.verify_commands || [],
-            allowedCommandBins: project.allowed_command_bins,
-            allowEmptyVerify: Boolean(order.allow_empty_verify),
-          });
-          if (verify.passed) {
-            candidateRef = computeAllowlistDigest(workspaceDir, audit.changes);
-            statusToSet = 'verified_ready_to_apply';
-          } else {
-            statusToSet = 'verify_failed';
-          }
-        }
+          order: effectiveOrder,
+          project,
+        }));
+        candidateRef = verify.passed ? verify.candidate_ref : null;
+        statusToSet = verify.passed ? 'verified_ready_to_apply' : 'verify_failed';
       }
     }
 
@@ -522,21 +505,16 @@ export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
       verify_commands: rec.order_snapshot.verify_commands,
       allow_empty_verify: rec.order_snapshot.allow_empty_verify,
     };
-    const audit = auditWorkspace({ gitExe: runtime.git_exe, workspaceDir: rec.workspace_dir, order });
-    const verify = audit.passed
-      ? await runVerifyCommands({
-          workspaceDir: rec.workspace_dir,
-          projectRoot: project.root_path,
-          sharedReadonlyDirs: project.shared_readonly_dirs,
-          verifyCommands: order.verify_commands,
-          allowedCommandBins: project.allowed_command_bins,
-          allowEmptyVerify: order.allow_empty_verify,
-        })
-      : { passed: false, results: [] };
+    const { audit, verify } = await verifyWorkspaceCandidate({
+      gitExe: runtime.git_exe,
+      workspaceDir: rec.workspace_dir,
+      order,
+      project,
+    });
     rec.audit = audit;
     rec.verify = verify;
     if (audit.passed && verify.passed) {
-      rec.candidate_ref = computeAllowlistDigest(rec.workspace_dir, audit.changes);
+      rec.candidate_ref = verify.candidate_ref;
       rec.status = 'verified_ready_to_apply';
     } else {
       rec.candidate_ref = null;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { executeRunOrder, executeVerifyTask } from '../src/cli.mjs';
 import { loadRuntimeConfig } from '../src/config.mjs';
 import {
   applyVerifiedChanges,
@@ -103,13 +104,24 @@ test('M4: independent fs-vs-baseline audit, snapshot verify isolation, and trans
     assert.equal(fs.readFileSync(path.join(ws, 'new.txt'), 'utf8'), 'created\n');
 
     const digest = computeAllowlistDigest(ws, auditGood.changes);
+    const boundVerify = await runVerifyCommands({
+      workspaceDir: ws,
+      verifyCommands: [{ argv: [runtime.node_exe, '-e', 'process.exit(0)'] }],
+      allowedCommandBins: [runtime.node_exe],
+      candidateChanges: auditGood.changes,
+    });
+    assert.equal(boundVerify.candidate_ref, digest);
     const record = {
       task_id: 'T-M4-1',
       status: 'verified_ready_to_apply',
       candidate_ref: digest,
       audit: auditGood,
-      verify,
+      verify: boundVerify,
     };
+    assert.throws(
+      () => applyVerifiedChanges({ gitExe, projectRoot: repo, workspaceDir: ws, order: goodOrder, record: { ...record, verify } }),
+      /run verify again/
+    );
 
     // Target has gitignored collision at new.txt -> create MUST refuse!
     fs.writeFileSync(path.join(repo, 'new.txt'), 'user-untracked-collision\n', 'utf8');
@@ -186,4 +198,81 @@ test('M4: rolls back all applied files if post-apply digest mismatches', async (
     fs.rmSync(stateDir, { recursive: true, force: true });
     fs.rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('M4: work order and re-verify bind the tested modify, create, and delete set', async t => {
+  const { dir: repo, baseCommit } = setupRepo();
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'm4-bound-'));
+  t.after(() => {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  const mockPath = path.join(stateDir, 'mock.cjs');
+  fs.writeFileSync(mockPath, [
+    'const fs = require("node:fs");',
+    'fs.writeFileSync("contract.txt", "v2");',
+    'fs.writeFileSync("new.txt", "created");',
+    'fs.unlinkSync("中文 名.txt");',
+    'console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:5}}));',
+  ].join('\n'));
+  const verifyPath = path.join(stateDir, 'verify.cjs');
+  const readyPath = path.join(stateDir, 'ready');
+  const editedPath = path.join(stateDir, 'edited');
+  fs.writeFileSync(verifyPath, [
+    'const fs = require("node:fs");',
+    'const [ready, edited] = process.argv.slice(2);',
+    'if (fs.readFileSync("contract.txt", "utf8") === "v2") {',
+    '  if (!fs.existsSync("new.txt") || fs.existsSync("中文 名.txt")) process.exit(1);',
+    '  fs.writeFileSync(ready, "ready");',
+    '  const timer = setInterval(() => { if (fs.existsSync(edited)) clearInterval(timer); }, 10);',
+    '} else process.exit(1);',
+  ].join('\n'));
+  const context = {
+    runtime: { ...runtime, state_dir: stateDir, codex_exe: runtime.node_exe, codex_prefix_args: [mockPath] },
+    projectsConfig: {
+      projects: [{
+        project_id: 'bound-verify',
+        root_path: repo,
+        allowed_modes: ['implement'],
+        allowed_command_bins: [runtime.node_exe],
+      }],
+    },
+  };
+  const orderPath = path.join(stateDir, 'order.json');
+  fs.writeFileSync(orderPath, JSON.stringify({
+    task_id: 'T-M4-BOUND',
+    project_id: 'bound-verify',
+    mode: 'implement',
+    base_commit: baseCommit,
+    prompt: 'Fixture change',
+    allowed_changes: { modify: ['contract.txt'], create: ['new.txt'], delete: ['中文 名.txt'] },
+    verify_commands: [{ argv: [runtime.node_exe, verifyPath, readyPath, editedPath], timeout_sec: 5 }],
+  }));
+  fs.writeFileSync(editedPath, 'initial run');
+  const { record } = await executeRunOrder(orderPath, context);
+  assert.equal(record.status, 'verified_ready_to_apply', record.error_summary);
+  assert.equal(record.candidate_ref, record.verify.candidate_ref);
+  assert.equal(record.candidate_ref, computeAllowlistDigest(record.workspace_dir, record.audit.changes));
+  assert.deepEqual(new Set(record.audit.changes.map(change => change.kind)), new Set(['modify', 'create', 'delete']));
+
+  fs.unlinkSync(readyPath);
+  fs.unlinkSync(editedPath);
+  const waitForSnapshot = new Promise(resolve => {
+    fs.watchFile(readyPath, { interval: 10 }, stat => { if (stat.size > 0) resolve(); });
+  });
+  const reverify = executeVerifyTask(record.task_id, context);
+  try {
+    assert.equal(await Promise.race([waitForSnapshot.then(() => 'ready'), reverify.then(() => 'finished')]), 'ready');
+    fs.writeFileSync(path.join(record.workspace_dir, 'new.txt'), 'edited while verifying');
+  } finally {
+    fs.unwatchFile(readyPath);
+    fs.writeFileSync(editedPath, 'done');
+    await reverify;
+  }
+  const { record: rejected } = await reverify;
+  assert.equal(rejected.verify.results[0].passed, true);
+  assert.equal(rejected.status, 'verify_failed');
+  assert.equal(rejected.candidate_ref, null);
+  assert.equal(rejected.verify.candidate_ref, record.candidate_ref);
+  assert.match(rejected.verify.candidate_error, /changed during verification/);
 });

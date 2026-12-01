@@ -276,10 +276,12 @@ export async function runVerifyCommands({
   allowedCommandBins = [],
   allowEmptyVerify = false,
   defaultTimeoutSec = 120,
+  candidateChanges = null,
 }) {
   if (!Array.isArray(verifyCommands) || verifyCommands.length === 0) {
     if (allowEmptyVerify) {
-      return { passed: true, results: [] };
+      const candidate_ref = candidateChanges && computeAllowlistDigest(workspaceDir, candidateChanges);
+      return { passed: true, results: [], candidate_ref };
     }
     throw new Error('verify_commands cannot be empty in implement mode unless allow_empty_verify is true');
   }
@@ -295,12 +297,16 @@ export async function runVerifyCommands({
   const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-verify-snap-'));
   const results = [];
   let allPassed = true;
+  let candidateRef = null;
+  let candidateError = null;
 
   try {
     copyWorkspaceSnapshot(workspaceDir, snapDir, { skipDirs: sharedReadonlyDirs });
     if (projectRoot && sharedReadonlyDirs.length > 0) {
       copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
     }
+    if (candidateChanges) candidateRef = computeAllowlistDigest(snapDir, candidateChanges);
+
     for (let i = 0; i < verifyCommands.length; i++) {
       const spec = verifyCommands[i];
       const [cmd, ...args] = spec.argv;
@@ -316,12 +322,49 @@ export async function runVerifyCommands({
         argv: spec.argv,
         ...r,
       });
+
+      if (candidateChanges) {
+        try {
+          if (computeAllowlistDigest(snapDir, candidateChanges) !== candidateRef) {
+            candidateError = 'A verification command changed the candidate in the snapshot';
+          }
+        } catch (err) {
+          candidateError = `Cannot confirm the candidate in the snapshot: ${err.message}`;
+        }
+        if (candidateError) break;
+      }
     }
   } finally {
     fs.rmSync(snapDir, { recursive: true, force: true });
   }
 
-  return { passed: allPassed, results };
+  return { passed: allPassed && !candidateError, results, candidate_ref: candidateRef, candidate_error: candidateError };
+}
+
+export async function verifyWorkspaceCandidate({ gitExe, workspaceDir, order, project }) {
+  const audit = auditWorkspace({ gitExe, workspaceDir, order });
+  if (!audit.passed) return { audit, verify: { passed: false, results: [] } };
+
+  const originalRef = computeAllowlistDigest(workspaceDir, audit.changes);
+  const verify = await runVerifyCommands({
+    workspaceDir,
+    projectRoot: project.root_path,
+    sharedReadonlyDirs: project.shared_readonly_dirs,
+    verifyCommands: order.verify_commands,
+    allowedCommandBins: project.allowed_command_bins,
+    allowEmptyVerify: Boolean(order.allow_empty_verify),
+    candidateChanges: audit.changes,
+  });
+  if (verify.passed) {
+    const current = auditWorkspace({ gitExe, workspaceDir, order });
+    if (!current.passed ||
+        verify.candidate_ref !== originalRef ||
+        computeAllowlistDigest(workspaceDir, current.changes) !== verify.candidate_ref) {
+      verify.passed = false;
+      verify.candidate_error = 'Workspace candidate changed during verification; run verify again';
+    }
+  }
+  return { audit, verify };
 }
 
 /**
@@ -341,6 +384,9 @@ export function applyVerifiedChanges({ gitExe, projectRoot, workspaceDir, order,
     throw new Error(`Cannot apply task '${order.task_id}': audit or verify did not pass`);
   }
 
+  if (!record.verify.candidate_ref || record.verify.candidate_ref !== record.candidate_ref) {
+    throw new Error(`Cannot apply task '${order.task_id}': run verify again to bind the candidate to its verification result`);
+  }
   const changes = record.audit.changes || [];
   const wsDigest = computeAllowlistDigest(realWs, changes);
   if (wsDigest !== record.candidate_ref) {
