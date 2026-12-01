@@ -16,6 +16,7 @@ import {
 } from './cli.mjs';
 import { loadProjectsConfig, loadRuntimeConfig } from './config.mjs';
 import { resolveProject } from './registry.mjs';
+import { buildCompactResult } from './summary.mjs';
 import {
   atomicWriteJson,
   runGit,
@@ -76,6 +77,7 @@ const TOOLS = [
         max_launches: { type: 'integer', minimum: 1, maximum: 20, description: 'Optional per-task Codex launch cap shared across initial run, rework, and API fallback (cannot exceed runtime quota.max_launches_per_task).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
+        compact: { type: 'boolean', description: 'Set true to return a deterministic bounded summary (with detail_ref for codex_status) instead of full logs.' },
       },
       additionalProperties: false,
     },
@@ -125,6 +127,7 @@ const TOOLS = [
         max_launches: { type: 'integer', minimum: 1, maximum: 20, description: 'Optional per-task Codex launch cap shared across initial run, rework, and API fallback (cannot exceed runtime quota.max_launches_per_task).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
+        compact: { type: 'boolean', description: 'Set true to return a deterministic bounded summary (with detail_ref for codex_status) instead of full logs.' },
       },
       additionalProperties: false,
     },
@@ -186,12 +189,14 @@ const TOOLS = [
   },
   {
     name: 'codex_status',
-    description: 'Fetch the saved run_record.json (and live_progress if currently running) for a task_id.',
+    description: 'Fetch the saved run_record.json (and live_progress if running), a compact summary, or a specific attempt detail JSON by attempt_id without invoking any model.',
     inputSchema: {
       type: 'object',
       required: ['task_id'],
       properties: {
         task_id: { type: 'string' },
+        attempt_id: { type: 'string', description: 'Optional attempt ID (e.g. "1.1", "2.1", "v1") to retrieve that specific attempt detail JSON on demand.' },
+        compact: { type: 'boolean', description: 'Set true to return a bounded compact summary when attempt_id is not specified.' },
       },
       additionalProperties: false,
     },
@@ -329,7 +334,11 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
   }
 
   if (name === 'codex_status') {
-    return executeStatusTask(args.task_id, { runtime });
+    return executeStatusTask(args.task_id, {
+      runtime,
+      attemptId: args.attempt_id ?? null,
+      compact: booleanFlag(args.compact, 'compact'),
+    });
   }
 
   if (name === 'codex_cancel') {
@@ -429,6 +438,9 @@ function startMcpServer(configOpts) {
           }
         : null;
       try {
+        const useCompact =
+          (toolName === 'codex_review' || toolName === 'codex_implement') &&
+          booleanFlag(toolArgs.compact, 'compact');
         const result = await dispatchTool(toolName, toolArgs, configOpts, onProgress);
         const isErr =
           Boolean(result?.busy) ||
@@ -436,14 +448,16 @@ function startMcpServer(configOpts) {
           Boolean(result?.elevated_approval_required) ||
           Boolean(result?.launch_budget_exceeded) ||
           Boolean(result?.profile_not_allowed) ||
+          Boolean(result?.missing_detail) ||
           (result?.record && ['failed', 'timed_out', 'auth_required', 'rate_limited', 'model_unsupported', 'verify_failed', 'unknown_needs_reconcile'].includes(result.record.status)) ||
           (result?.confirm && !result.confirm.confirmed) ||
           result?.health === 'fail';
+        const payload = useCompact ? buildCompactResult(result) : result;
         return sendJson({
           jsonrpc: '2.0',
           id,
           result: {
-            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
             isError: Boolean(isErr),
           },
         });

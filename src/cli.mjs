@@ -23,6 +23,12 @@ import {
   resolveTaskLaunchLimit,
 } from './policy.mjs';
 import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
+import {
+  buildCompactResult,
+  readAttemptDetail,
+  sanitizeValue,
+  writeAttemptDetail,
+} from './summary.mjs';
 import { estimateOrderUsage } from './usage-estimate.mjs';
 import {
   applyVerifiedChanges,
@@ -124,6 +130,12 @@ function launchBudgetNextAction(taskId, launchLimit) {
     return `Inspect completed work via 'status ${taskId}', start a new task_id, or raise quota.max_launches_per_task in config/runtime.json.`;
   }
   return `Inspect completed work via 'status ${taskId}', start a new task_id, or pass a higher max_launches on rework.`;
+}
+
+function collectSecretValues(policy) {
+  const envVar = policy?.auth?.api_key_env_var || 'OPENAI_API_KEY';
+  const raw = process.env[envVar];
+  return typeof raw === 'string' && raw.trim().length >= 6 ? [raw.trim()] : [];
 }
 
 function cancelPath(stateDir, token) {
@@ -447,6 +459,30 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         baseRecord.status = statusToSet;
         baseRecord.error_summary = result.error_summary;
       }
+      const secrets = collectSecretValues(policy);
+      try {
+        writeAttemptDetail(
+          stateDir,
+          order.task_id,
+          attempt.id,
+          {
+            attempt: { ...attempt },
+            final_text: result.final_text || '',
+            error_summary: result.error_summary || '',
+            exit_code: result.exit_code ?? null,
+            mcp_tool_calls: result.mcp_tool_calls ?? 0,
+            command_executions: result.command_executions ?? 0,
+            audit: null,
+            verify: null,
+            candidate_ref: null,
+            final_status: statusToSet,
+          },
+          secrets
+        );
+        attempt.detail_ref = attempt.id;
+      } catch {
+        // Non-fatal detail persistence failure; leave detail_ref unset
+      }
       writeTaskRecord(stateDir, baseRecord);
       if (statusToSet !== 'unknown_needs_reconcile') {
         updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
@@ -526,6 +562,9 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       }
     }
 
+    const secrets = collectSecretValues(policy);
+    const sanitizedAudit = audit ? sanitizeValue(audit, secrets) : null;
+    const sanitizedVerify = verify ? sanitizeValue(verify, secrets) : null;
     const finalRecord = {
       ...baseRecord,
       profile: resolvedProfile.profile,
@@ -546,8 +585,8 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       error_summary: runRes.error_summary,
       final_text: runRes.final_text,
       candidate_ref: candidateRef,
-      audit,
-      verify,
+      audit: sanitizedAudit,
+      verify: sanitizedVerify,
       order_snapshot: {
         base_commit: ws.base_commit,
         allowed_changes: project.normalized_changes,
@@ -555,6 +594,32 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         allow_empty_verify: Boolean(order.allow_empty_verify),
       },
     };
+    const lastAttempt = finalRecord.run_attempts?.[finalRecord.run_attempts.length - 1] || null;
+    if (lastAttempt?.id) {
+      try {
+        writeAttemptDetail(
+          stateDir,
+          order.task_id,
+          lastAttempt.id,
+          {
+            attempt: { ...lastAttempt },
+            final_text: finalRecord.final_text || '',
+            error_summary: finalRecord.error_summary || '',
+            exit_code: finalRecord.exit_code ?? null,
+            mcp_tool_calls: finalRecord.mcp_tool_calls ?? 0,
+            command_executions: finalRecord.command_executions ?? 0,
+            audit: sanitizedAudit,
+            verify: sanitizedVerify,
+            candidate_ref: candidateRef,
+            final_status: statusToSet,
+          },
+          secrets
+        );
+        lastAttempt.detail_ref = lastAttempt.id;
+      } catch {
+        // Non-fatal detail persistence failure
+      }
+    }
     writeTaskRecord(stateDir, finalRecord);
     if (fallbackBlockedByLaunchBudget) {
       return {
@@ -632,8 +697,10 @@ export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
       order,
       project,
     });
-    rec.audit = audit;
-    rec.verify = verify;
+    const policy = normalizeRuntimePolicy(runtime);
+    const secrets = collectSecretValues(policy);
+    rec.audit = sanitizeValue(audit, secrets);
+    rec.verify = sanitizeValue(verify, secrets);
     rec.verification_duration_ms = Date.now() - verificationStartedAt;
     if (audit.passed && verify.passed) {
       rec.candidate_ref = verify.candidate_ref;
@@ -642,6 +709,35 @@ export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
       rec.candidate_ref = null;
       rec.status = 'verify_failed';
     }
+    rec.verify_runs = Array.isArray(rec.verify_runs) ? rec.verify_runs : [];
+    const vId = `v${rec.verify_runs.length + 1}`;
+    let detailRef = null;
+    try {
+      writeAttemptDetail(
+        stateDir,
+        taskId,
+        vId,
+        {
+          kind: 'verify_only',
+          audit: rec.audit,
+          verify: rec.verify,
+          candidate_ref: rec.candidate_ref,
+          final_status: rec.status,
+          verification_duration_ms: rec.verification_duration_ms,
+        },
+        secrets
+      );
+      detailRef = vId;
+    } catch {
+      // Non-fatal detail persistence failure
+    }
+    rec.verify_runs.push({
+      id: vId,
+      detail_ref: detailRef,
+      status: rec.status,
+      candidate_ref: rec.candidate_ref,
+      finished_at: new Date().toISOString(),
+    });
     writeTaskRecord(stateDir, rec);
     return { busy: false, record: rec };
   } finally {
@@ -750,12 +846,16 @@ export function executeCancelTask(taskId, { runtime }) {
   return { cancelled: false, cancel_requested: true, record: rec };
 }
 
-export function executeStatusTask(taskId, { runtime }) {
+export function executeStatusTask(taskId, { runtime, attemptId = null, compact = false }) {
   validateTaskId(taskId);
+  if (attemptId !== undefined && attemptId !== null && String(attemptId).trim() !== '') {
+    return readAttemptDetail(runtime.state_dir, taskId, String(attemptId).trim());
+  }
   const rec = readTaskRecord(runtime.state_dir, taskId);
   if (!rec) throw new Error(`Task not found: ${taskId}`);
   const liveProgress = readLiveProgress(runtime.state_dir, taskId);
-  return liveProgress ? { record: rec, live_progress: liveProgress } : { record: rec };
+  const full = liveProgress ? { record: rec, live_progress: liveProgress } : { record: rec };
+  return compact ? buildCompactResult(full) : full;
 }
 
 export function executeUsageEstimate(order, { runtime, projectsConfig }) {
@@ -861,7 +961,8 @@ async function main() {
         !res.launch_budget_exceeded &&
         !res.profile_not_allowed &&
         ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
-      return print(res, ok ? 0 : 1);
+      const output = argv.includes('--compact') ? buildCompactResult(res) : res;
+      return print(output, ok ? 0 : 1);
     }
 
     if (cmd === 'estimate' && argv[1]) {
@@ -886,7 +987,16 @@ async function main() {
     }
 
     if (cmd === 'status' && argv[1]) {
-      return print(executeStatusTask(argv[1], { runtime }), 0);
+      let attemptId = null;
+      for (let i = 2; i < argv.length; i++) {
+        if (argv[i] === '--attempt' && argv[i + 1]) attemptId = argv[++i];
+      }
+      const res = executeStatusTask(argv[1], {
+        runtime,
+        attemptId,
+        compact: argv.includes('--compact'),
+      });
+      return print(res, res?.missing_detail ? 1 : 0);
     }
 
     if (cmd === 'cancel' && argv[1]) {

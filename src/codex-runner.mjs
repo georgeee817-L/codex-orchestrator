@@ -487,6 +487,8 @@ export function runBoundedCommand({ cmd, args, cwd, timeoutSec = 120 }) {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    let stdoutHead = '';
+    let stderrHead = '';
     let stdoutTail = '';
     let stderrTail = '';
     let timedOut = false;
@@ -503,6 +505,8 @@ export function runBoundedCommand({ cmd, args, cwd, timeoutSec = 120 }) {
         timed_out: timedOut,
         exit_code: exitCode,
         duration_ms: Date.now() - t0,
+        stdout_head: stdoutHead,
+        stderr_head: stderrHead,
         stdout_tail: stdoutTail.slice(-4000),
         stderr_tail: stderrTail.slice(-4000),
       });
@@ -521,10 +525,12 @@ export function runBoundedCommand({ cmd, args, cwd, timeoutSec = 120 }) {
     }, timeoutMs);
 
     child.stdout.setEncoding('utf8').on('data', (d) => {
+      if (stdoutHead.length < 2000) stdoutHead = (stdoutHead + d).slice(0, 2000);
       stdoutTail += d;
       if (stdoutTail.length > 16384) stdoutTail = stdoutTail.slice(-16384);
     });
     child.stderr.setEncoding('utf8').on('data', (d) => {
+      if (stderrHead.length < 2000) stderrHead = (stderrHead + d).slice(0, 2000);
       stderrTail += d;
       if (stderrTail.length > 16384) stderrTail = stderrTail.slice(-16384);
     });
