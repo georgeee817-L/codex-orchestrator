@@ -5,7 +5,7 @@ import path from 'node:path';
 import { runBoundedCommand } from './codex-runner.mjs';
 import { assertDirRealNoLinks, assertNoCaseCollisions, normalizeRelPath } from './path-guard.mjs';
 import { assertAllowedCommandBin } from './registry.mjs';
-import { copySharedDirs, copyWorkspaceSnapshot } from './verifier-applier.mjs';
+import { buildSnapshotMetrics, copySharedDirs, copyWorkspaceSnapshot } from './verifier-applier.mjs';
 import { runGit } from './workspace-manager.mjs';
 
 function walkProjectTree(rootDir, skipSet, curDir = rootDir, relPrefix = '', out = []) {
@@ -95,12 +95,15 @@ export async function runIntegrationGate({
   const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-int-snap-'));
   const caseResults = [];
   let allPassed = true;
+  let snapshotMetrics = null;
 
   try {
-    copyWorkspaceSnapshot(projectRoot, snapDir, { skipDirs: sharedReadonlyDirs });
+    const wsStats = copyWorkspaceSnapshot(projectRoot, snapDir, { skipDirs: sharedReadonlyDirs });
+    let sharedStats = null;
     if (sharedReadonlyDirs.length > 0) {
-      copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
+      sharedStats = copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
     }
+    snapshotMetrics = buildSnapshotMetrics(wsStats, sharedStats);
     for (let i = 0; i < integrationCases.length; i++) {
       const spec = integrationCases[i];
       const [cmd, ...args] = spec.argv;
@@ -132,6 +135,7 @@ export async function runIntegrationGate({
     post_test_digest: after.candidate_digest,
     mutated_during_test: mutatedDuringTest,
     cases: caseResults,
+    snapshot_metrics: snapshotMetrics,
     timestamp: new Date().toISOString(),
   };
 }

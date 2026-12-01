@@ -68,12 +68,125 @@ function extractAttemptsSingleLevel(record) {
   ];
 }
 
+function isValidSnapshotMetrics(m) {
+  return Boolean(
+    m &&
+      typeof m === 'object' &&
+      Number.isFinite(Number(m.total_duration_ms)) &&
+      Number(m.total_duration_ms) >= 0 &&
+      Number.isFinite(Number(m.total_files)) &&
+      Number(m.total_files) >= 0
+  );
+}
+
+function extractVerifySnapshotSamples(record) {
+  const samples = [];
+  if (Array.isArray(record?.run_attempts)) {
+    for (const a of record.run_attempts) {
+      if (isValidSnapshotMetrics(a?.snapshot_metrics)) {
+        samples.push({
+          metrics: a.snapshot_metrics,
+          verify_duration_ms:
+            Number.isFinite(Number(a.verification_duration_ms)) && Number(a.verification_duration_ms) > 0
+              ? Number(a.verification_duration_ms)
+              : null,
+        });
+      }
+    }
+  }
+  if (Array.isArray(record?.verify_runs)) {
+    for (const vr of record.verify_runs) {
+      if (isValidSnapshotMetrics(vr?.snapshot_metrics)) {
+        samples.push({
+          metrics: vr.snapshot_metrics,
+          verify_duration_ms:
+            Number.isFinite(Number(vr.verification_duration_ms)) && Number(vr.verification_duration_ms) > 0
+              ? Number(vr.verification_duration_ms)
+              : null,
+        });
+      }
+    }
+  }
+  // Legacy fallback only when neither run_attempts nor verify_runs carried snapshot_metrics
+  if (samples.length === 0 && isValidSnapshotMetrics(record?.verify?.snapshot_metrics)) {
+    samples.push({
+      metrics: record.verify.snapshot_metrics,
+      verify_duration_ms:
+        Number.isFinite(Number(record.verification_duration_ms)) && Number(record.verification_duration_ms) > 0
+          ? Number(record.verification_duration_ms)
+          : null,
+    });
+  }
+  return samples;
+}
+
+function summarizeSnapshotSamples(samples) {
+  const totalDurations = [];
+  const sharedDurations = [];
+  let maxFiles = 0;
+  let maxBytes = 0;
+  let maxSharedFiles = 0;
+  let maxSharedBytes = 0;
+  let copyShareCopySum = 0;
+  let copyShareVerifySum = 0;
+  let sharedSampleCount = 0;
+
+  for (const s of samples) {
+    const m = s.metrics;
+    const totalMs = Number(m.total_duration_ms);
+    const sharedMs = Number.isFinite(Number(m.shared_duration_ms)) && Number(m.shared_duration_ms) >= 0 ? Number(m.shared_duration_ms) : 0;
+    const totalFiles = Number(m.total_files) || 0;
+    const totalBytes = Number(m.total_bytes) || 0;
+    const sharedFiles = Number(m.shared_files) || 0;
+    const sharedBytes = Number(m.shared_bytes) || 0;
+
+    totalDurations.push(totalMs);
+    if (Array.isArray(m.shared_dirs) && m.shared_dirs.length > 0) {
+      sharedDurations.push(sharedMs);
+      sharedSampleCount += 1;
+    }
+    if (totalFiles > maxFiles) maxFiles = totalFiles;
+    if (totalBytes > maxBytes) maxBytes = totalBytes;
+    if (sharedFiles > maxSharedFiles) maxSharedFiles = sharedFiles;
+    if (sharedBytes > maxSharedBytes) maxSharedBytes = sharedBytes;
+
+    if (s.verify_duration_ms && s.verify_duration_ms > 0) {
+      copyShareCopySum += totalMs;
+      copyShareVerifySum += s.verify_duration_ms;
+    }
+  }
+
+  const totalDur = summarizeDurations(totalDurations);
+  const sharedDur = summarizeDurations(sharedDurations);
+  const copySharePct =
+    copyShareVerifySum > 0 ? Math.round((copyShareCopySum / copyShareVerifySum) * 1000) / 10 : null;
+
+  // Gate caching on repeatable production cost (>= 3 samples), never a single outlier
+  const cacheRecommended =
+    (sharedSampleCount >= 3 && sharedDur.p90_ms !== null && sharedDur.p90_ms >= 1000) ||
+    (totalDur.sample_count >= 3 && totalDur.p90_ms !== null && totalDur.p90_ms >= 1500 && (copySharePct === null || copySharePct >= 25));
+
+  return {
+    sample_count: totalDur.sample_count,
+    shared_sample_count: sharedSampleCount,
+    total_duration: totalDur,
+    shared_duration: sharedDur,
+    max_files: totalDur.sample_count > 0 ? maxFiles : null,
+    max_bytes: totalDur.sample_count > 0 ? maxBytes : null,
+    max_shared_files: sharedSampleCount > 0 ? maxSharedFiles : null,
+    max_shared_bytes: sharedSampleCount > 0 ? maxSharedBytes : null,
+    copy_share_of_verify_pct: copySharePct,
+    cache_optimization_recommended: cacheRecommended,
+  };
+}
+
 /**
- * Aggregate local workflow timing, timeout, token, and compact-handoff metrics from state/tasks/*.json
- * with zero model calls.
+ * Aggregate local workflow timing, timeout, token, compact-handoff, and snapshot-copy metrics
+ * from state/tasks/*.json and state/integrations/*.json with zero model calls.
  */
 export function buildBenchmarkReport({ stateDir, projectId = null }) {
   const tasksDir = path.join(stateDir, 'tasks');
+  const integrationsDir = path.join(stateDir, 'integrations');
   const records = [];
   if (fs.existsSync(tasksDir)) {
     for (const ent of fs.readdirSync(tasksDir, { withFileTypes: true })) {
@@ -90,11 +203,39 @@ export function buildBenchmarkReport({ stateDir, projectId = null }) {
     }
   }
 
+  const integrationSnapshotSamples = [];
+  if (fs.existsSync(integrationsDir)) {
+    for (const ent of fs.readdirSync(integrationsDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.endsWith('.json')) continue;
+      let doc;
+      try {
+        doc = JSON.parse(fs.readFileSync(path.join(integrationsDir, ent.name), 'utf8'));
+      } catch {
+        continue;
+      }
+      if (!doc || typeof doc !== 'object') continue;
+      const docProject = doc.project_id || null;
+      if (projectId && docProject !== projectId) continue;
+      if (isValidSnapshotMetrics(doc.report?.snapshot_metrics)) {
+        const casesMs = Array.isArray(doc.report?.cases)
+          ? doc.report.cases.reduce((acc, c) => acc + (Number.isFinite(Number(c?.duration_ms)) ? Number(c.duration_ms) : 0), 0)
+          : 0;
+        const totalVerifyMs = Number(doc.report.snapshot_metrics.total_duration_ms) + casesMs;
+        integrationSnapshotSamples.push({
+          metrics: doc.report.snapshot_metrics,
+          verify_duration_ms: totalVerifyMs > 0 ? totalVerifyMs : null,
+        });
+      }
+    }
+  }
+
   const groupsMap = new Map();
+  const verifySnapshotSamples = [];
   let totalFullBytes = 0;
   let totalCompactBytes = 0;
 
   for (const rec of records) {
+    verifySnapshotSamples.push(...extractVerifySnapshotSamples(rec));
     const mode = rec.mode || 'unknown';
     const profile = rec.profile || 'unset';
     const key = `${mode}:${profile}`;
@@ -169,6 +310,7 @@ export function buildBenchmarkReport({ stateDir, projectId = null }) {
 
   groups.sort((a, b) => a.mode.localeCompare(b.mode) || a.profile.localeCompare(b.profile));
   const totalSaved = totalFullBytes - totalCompactBytes;
+  const combinedSnapshotSamples = [...verifySnapshotSamples, ...integrationSnapshotSamples];
 
   return {
     state_dir: stateDir,
@@ -180,6 +322,11 @@ export function buildBenchmarkReport({ stateDir, projectId = null }) {
       compact_utf8_bytes: totalCompactBytes,
       saved_bytes: totalSaved,
       reduction_ratio: totalFullBytes > 0 ? Math.round((totalSaved / totalFullBytes) * 1000) / 1000 : null,
+    },
+    snapshot_copy: {
+      verify: summarizeSnapshotSamples(verifySnapshotSamples),
+      integration: summarizeSnapshotSamples(integrationSnapshotSamples),
+      combined: summarizeSnapshotSamples(combinedSnapshotSamples),
     },
     groups,
   };

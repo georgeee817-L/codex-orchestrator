@@ -227,9 +227,13 @@ export function computeAllowlistDigest(baseDir, changes) {
 }
 
 export function copyWorkspaceSnapshot(srcDir, dstDir, { skipDirs = [] } = {}) {
+  const started = performance.now();
   const realSrc = assertDirRealNoLinks(srcDir);
   const skipSet = new Set(skipDirs.map((s) => (process.platform === 'win32' ? normalizeRelPath(s).toLowerCase() : normalizeRelPath(s))));
   fs.mkdirSync(dstDir, { recursive: true });
+  let fileCount = 0;
+  let dirCount = 0;
+  let totalBytes = 0;
   const copyRec = (curSrc, curDst, relPrefix, isRoot) => {
     for (const ent of fs.readdirSync(curSrc, { withFileTypes: true })) {
       if (isRoot && ent.name === '.git') continue;
@@ -245,23 +249,67 @@ export function copyWorkspaceSnapshot(srcDir, dstDir, { skipDirs = [] } = {}) {
       }
       if (st.isDirectory()) {
         fs.mkdirSync(dstPath, { recursive: true });
+        dirCount += 1;
         copyRec(srcPath, dstPath, rel, false);
       } else if (st.isFile()) {
         fs.copyFileSync(srcPath, dstPath);
+        fileCount += 1;
+        totalBytes += Number(st.size) || 0;
       }
     }
   };
   copyRec(realSrc, dstDir, '', true);
+  return {
+    file_count: fileCount,
+    dir_count: dirCount,
+    total_bytes: totalBytes,
+    duration_ms: Math.max(0, Math.round(performance.now() - started)),
+  };
 }
 
 /** Copy registered dependencies into the disposable verification snapshot. */
 export function copySharedDirs({ projectRoot, snapDir, sharedDirs }) {
+  const started = performance.now();
+  const dirNames = [];
+  let fileCount = 0;
+  let dirCount = 0;
+  let totalBytes = 0;
   for (const rel of sharedDirs) {
-    const { resolved: srcDir } = assertInsideRoot(projectRoot, rel);
+    const { norm, resolved: srcDir } = assertInsideRoot(projectRoot, rel);
     const { resolved: dstDir } = assertInsideRoot(snapDir, rel);
     if (!fs.existsSync(srcDir) || fs.existsSync(dstDir)) continue;
-    copyWorkspaceSnapshot(srcDir, dstDir);
+    const stats = copyWorkspaceSnapshot(srcDir, dstDir);
+    dirNames.push(norm);
+    fileCount += stats.file_count;
+    dirCount += stats.dir_count + 1;
+    totalBytes += stats.total_bytes;
   }
+  return {
+    dir_names: dirNames,
+    file_count: fileCount,
+    dir_count: dirCount,
+    total_bytes: totalBytes,
+    duration_ms: Math.max(0, Math.round(performance.now() - started)),
+  };
+}
+
+export function buildSnapshotMetrics(wsStats, sharedStats = null) {
+  const ws = wsStats || { file_count: 0, dir_count: 0, total_bytes: 0, duration_ms: 0 };
+  const sh = sharedStats || { dir_names: [], file_count: 0, dir_count: 0, total_bytes: 0, duration_ms: 0 };
+  return {
+    workspace_files: ws.file_count,
+    workspace_dirs: ws.dir_count,
+    workspace_bytes: ws.total_bytes,
+    workspace_duration_ms: ws.duration_ms,
+    shared_dirs: sh.dir_names,
+    shared_files: sh.file_count,
+    shared_dirs_count: sh.dir_count,
+    shared_bytes: sh.total_bytes,
+    shared_duration_ms: sh.duration_ms,
+    total_files: ws.file_count + sh.file_count,
+    total_bytes: ws.total_bytes + sh.total_bytes,
+    total_duration_ms: ws.duration_ms + sh.duration_ms,
+  };
 }
 
 /**
@@ -281,7 +329,7 @@ export async function runVerifyCommands({
   if (!Array.isArray(verifyCommands) || verifyCommands.length === 0) {
     if (allowEmptyVerify) {
       const candidate_ref = candidateChanges && computeAllowlistDigest(workspaceDir, candidateChanges);
-      return { passed: true, results: [], candidate_ref };
+      return { passed: true, results: [], candidate_ref, snapshot_metrics: null };
     }
     throw new Error('verify_commands cannot be empty in implement mode unless allow_empty_verify is true');
   }
@@ -299,12 +347,15 @@ export async function runVerifyCommands({
   let allPassed = true;
   let candidateRef = null;
   let candidateError = null;
+  let snapshotMetrics = null;
 
   try {
-    copyWorkspaceSnapshot(workspaceDir, snapDir, { skipDirs: sharedReadonlyDirs });
+    const wsStats = copyWorkspaceSnapshot(workspaceDir, snapDir, { skipDirs: sharedReadonlyDirs });
+    let sharedStats = null;
     if (projectRoot && sharedReadonlyDirs.length > 0) {
-      copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
+      sharedStats = copySharedDirs({ projectRoot, snapDir, sharedDirs: sharedReadonlyDirs });
     }
+    snapshotMetrics = buildSnapshotMetrics(wsStats, sharedStats);
     if (candidateChanges) candidateRef = computeAllowlistDigest(snapDir, candidateChanges);
 
     for (let i = 0; i < verifyCommands.length; i++) {
@@ -338,12 +389,18 @@ export async function runVerifyCommands({
     fs.rmSync(snapDir, { recursive: true, force: true });
   }
 
-  return { passed: allPassed && !candidateError, results, candidate_ref: candidateRef, candidate_error: candidateError };
+  return {
+    passed: allPassed && !candidateError,
+    results,
+    candidate_ref: candidateRef,
+    candidate_error: candidateError,
+    snapshot_metrics: snapshotMetrics,
+  };
 }
 
 export async function verifyWorkspaceCandidate({ gitExe, workspaceDir, order, project }) {
   const audit = auditWorkspace({ gitExe, workspaceDir, order });
-  if (!audit.passed) return { audit, verify: { passed: false, results: [] } };
+  if (!audit.passed) return { audit, verify: { passed: false, results: [], snapshot_metrics: null } };
 
   const originalRef = computeAllowlistDigest(workspaceDir, audit.changes);
   const verify = await runVerifyCommands({

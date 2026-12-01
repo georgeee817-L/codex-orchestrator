@@ -624,6 +624,8 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     };
     const lastAttempt = finalRecord.run_attempts?.[finalRecord.run_attempts.length - 1] || null;
     if (lastAttempt?.id) {
+      lastAttempt.verification_duration_ms = verificationDurationMs;
+      lastAttempt.snapshot_metrics = sanitizedVerify?.snapshot_metrics || null;
       try {
         writeAttemptDetail(
           stateDir,
@@ -764,6 +766,8 @@ export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
       detail_ref: detailRef,
       status: rec.status,
       candidate_ref: rec.candidate_ref,
+      verification_duration_ms: rec.verification_duration_ms,
+      snapshot_metrics: rec.verify?.snapshot_metrics || null,
       finished_at: new Date().toISOString(),
     });
     writeTaskRecord(stateDir, rec);
@@ -830,7 +834,7 @@ export async function executeIntegrateProject(projectId, specPath, { runtime, pr
       skipDirs: project.shared_readonly_dirs,
     });
     const outPath = path.join(stateDir, 'integrations', `${project.project_id}-${Date.now()}.json`);
-    atomicWriteJson(outPath, { report, confirm });
+    atomicWriteJson(outPath, { project_id: project.project_id, report, confirm });
     return { busy: false, report, confirm, saved_to: outPath };
   } finally {
     releaseWorkspaceLock(stateDir, project.project_id, lockTaskId, lockRes.run_token);
