@@ -907,7 +907,7 @@ export function executeListModels({ includeHidden = false, bundledOnly = false }
     max_launches_per_task: policy.quota.max_launches_per_task,
     allowed_profiles: policy.quota.allowed_profiles,
     elevated_tiers: [
-      "reasoning_effort='xhigh' (any model, e.g. gpt-6.2-sol or gpt-6.2-astra)",
+      "Astra models (e.g. gpt-6.2-astra) with reasoning_effort='xhigh'",
       "reasoning_effort='max' (any model)",
     ],
   };

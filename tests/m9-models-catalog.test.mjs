@@ -506,27 +506,27 @@ test('M9.6: autonomous tiers (sol/medium, sol/high, astra/high) run freely while
       assert.equal(r.record.elevated, false);
     }
 
-    // 2. Elevated sol + xhigh without approve_elevated blocks cleanly before creating task record
-    const solXhOrder = path.join(ordersDir, 'T-ELEV-SOL-XH.order.json');
+    // 2. Autonomous sol + xhigh (standard implement tier) runs freely without approve_elevated
+    const solXhOrder = path.join(ordersDir, 'T-AUTO-SOL-XH.order.json');
     fs.writeFileSync(
       solXhOrder,
       JSON.stringify({
-        task_id: 'T-ELEV-SOL-XH',
+        task_id: 'T-AUTO-SOL-XH',
         project_id: 'm9-elev-proj',
         mode: 'review',
         base_commit: head,
         profile: 'standard',
         model: 'gpt-6.2-sol',
         reasoning_effort: 'xhigh',
-        prompt: 'elevated sol xhigh review',
+        prompt: 'autonomous sol xhigh',
       }),
       'utf8'
     );
-    const rSolBlocked = await executeRunOrder(solXhOrder, { runtime, projectsConfig });
-    assert.equal(rSolBlocked.elevated_approval_required, true);
-    assert.equal(rSolBlocked.requested.model, 'gpt-6.2-sol');
-    assert.equal(rSolBlocked.requested.reasoning_effort, 'xhigh');
-    assert.equal(fs.existsSync(path.join(stateDir, 'tasks', 'T-ELEV-SOL-XH.json')), false);
+    const rSolAuto = await executeRunOrder(solXhOrder, { runtime, projectsConfig });
+    assert.equal(rSolAuto.record.status, 'verified_ready_to_apply');
+    assert.equal(rSolAuto.record.model, 'gpt-6.2-sol');
+    assert.equal(rSolAuto.record.reasoning_effort, 'xhigh');
+    assert.equal(rSolAuto.record.elevated, false);
 
     // 3. Elevated astra + xhigh without approve_elevated blocks cleanly, then succeeds once approved
     const elevOrder = path.join(ordersDir, 'T-ELEV-ASTRA-XH.order.json');

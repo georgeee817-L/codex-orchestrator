@@ -13,7 +13,7 @@
   "profiles": {
     "light": {
       "model": "gpt-6.2-sol",
-      "reasoning_effort": "medium",
+      "reasoning_effort": "high",
       "reasoning_summary": "concise",
       "timeouts_sec": {
         "review": 240,
@@ -26,13 +26,13 @@
       },
       "implement": {
         "model": "gpt-6.2-sol",
-        "reasoning_effort": "medium",
+        "reasoning_effort": "high",
         "reasoning_summary": "concise"
       }
     },
     "standard": {
       "model": "gpt-6.2-sol",
-      "reasoning_effort": "high",
+      "reasoning_effort": "xhigh",
       "reasoning_summary": "detailed",
       "timeouts_sec": {
         "review": 360,
@@ -45,7 +45,7 @@
       },
       "implement": {
         "model": "gpt-6.2-sol",
-        "reasoning_effort": "high",
+        "reasoning_effort": "xhigh",
         "reasoning_summary": "detailed"
       }
     },

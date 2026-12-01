@@ -4,7 +4,6 @@ export const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh
 export const BLOCKED_EFFORTS = new Set(['ultra']);
 export const MODEL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,127}$/;
 const ALIAS_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const ELEVATED_EFFORTS = new Set(['xhigh', 'max']);
 const ASTRA_MODEL_RE = /(?:^|-)astra(?:$|-)/i;
 
 /**
@@ -16,14 +15,21 @@ export function isAstraModel(model) {
 
 /**
  * Determine whether a resolved (model, reasoningEffort) pair exceeds the autonomous
- * ceiling (light=sol/medium, standard=sol/high, deep=astra/high) and requires user approval.
+ * ceiling (implement standard=sol/xhigh, deep=astra/medium, review deep=astra/high)
+ * and requires local CLI user approval.
  */
 export function isElevatedTier({ model, reasoningEffort }) {
   const effort = String(reasoningEffort || '').trim();
-  if (ELEVATED_EFFORTS.has(effort)) {
+  if (effort === 'max') {
     return {
       elevated: true,
-      reason: `${model || 'default-model'} with reasoning_effort='${effort}'`,
+      reason: `${model || 'default-model'} with reasoning_effort='max'`,
+    };
+  }
+  if (isAstraModel(model) && effort === 'xhigh') {
+    return {
+      elevated: true,
+      reason: `${model} with reasoning_effort='xhigh'`,
     };
   }
   return { elevated: false, reason: null };

@@ -240,7 +240,7 @@ function isUnmodifiedV12EarlyProfiles(profiles) {
       profiles.deep?.review?.model === 'gpt-6.2-astra' &&
       profiles.deep?.review?.reasoning_effort === 'high' &&
       profiles.deep?.implement?.model === 'gpt-6.2-astra' &&
-      profiles.deep?.implement?.reasoning_effort === 'high'
+      (profiles.deep?.implement?.reasoning_effort === 'high' || profiles.deep?.implement?.reasoning_effort === 'medium')
     );
   }
   return (

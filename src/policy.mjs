@@ -37,7 +37,7 @@ export const VALID_AUTH_MODES = new Set(['auto', 'chatgpt', 'api_key']);
 export const DEFAULT_PROFILES = Object.freeze({
   light: Object.freeze({
     model: 'gpt-6.2-sol',
-    reasoning_effort: 'medium',
+    reasoning_effort: 'high',
     reasoning_summary: 'concise',
     timeouts_sec: Object.freeze({ review: 240, implement: 420 }),
     review: Object.freeze({
@@ -47,13 +47,13 @@ export const DEFAULT_PROFILES = Object.freeze({
     }),
     implement: Object.freeze({
       model: 'gpt-6.2-sol',
-      reasoning_effort: 'medium',
+      reasoning_effort: 'high',
       reasoning_summary: 'concise',
     }),
   }),
   standard: Object.freeze({
     model: 'gpt-6.2-sol',
-    reasoning_effort: 'high',
+    reasoning_effort: 'xhigh',
     reasoning_summary: 'detailed',
     timeouts_sec: Object.freeze({ review: 360, implement: 720 }),
     review: Object.freeze({
@@ -63,7 +63,7 @@ export const DEFAULT_PROFILES = Object.freeze({
     }),
     implement: Object.freeze({
       model: 'gpt-6.2-sol',
-      reasoning_effort: 'high',
+      reasoning_effort: 'xhigh',
       reasoning_summary: 'detailed',
     }),
   }),

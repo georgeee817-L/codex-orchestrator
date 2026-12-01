@@ -109,14 +109,14 @@ test('M8.1: resolveExecutionProfile handles v1.0 defaults, profiles, overrides, 
   const light = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'implement', profile: 'light' } });
   assert.equal(light.profile, 'light');
   assert.equal(light.model, 'gpt-6.2-sol');
-  assert.equal(light.reasoning_effort, 'medium');
+  assert.equal(light.reasoning_effort, 'high');
   assert.equal(light.reasoning_summary, 'concise');
   assert.equal(light.timeout_sec, 420);
 
   const standard = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'implement', profile: 'standard' } });
   assert.equal(standard.profile, 'standard');
   assert.equal(standard.model, 'gpt-6.2-sol');
-  assert.equal(standard.reasoning_effort, 'high');
+  assert.equal(standard.reasoning_effort, 'xhigh');
   assert.equal(standard.timeout_sec, 720);
 
   // Review layer uses gpt-6.2-astra medium for light/standard and high for deep
