@@ -1,5 +1,7 @@
 # Codex Orchestrator (for Google Antigravity + ChatGPT Plus)
 
+**English** | [简体中文](README.zh-CN.md)
+
 Zero-dependency Node.js orchestrator, independent verifier, and **Google Antigravity Plugin** that lets Antigravity safely orchestrate **OpenAI Codex CLI** (using your existing ChatGPT Plus subscription, **no extra API key required**).
 
 Instead of blindly trusting model self-reports or granting unrestricted disk access, every delegation runs through an isolated `git worktree`, an independent filesystem-vs-baseline audit, snapshot verification, transactional allowlist patching, and a real cross-module integration gate.
@@ -55,7 +57,7 @@ npm test
 
 ---
 
-## Capability Profiles, Model Catalog, Quota Cooldown & Auth Fallback (v1.2)
+## Capability Profiles, Model Catalog, Quota Cooldown & Auth Fallback (v1.3)
 
 - **Dynamic Codex Model Catalog & Aliases (`codex_list_models` / `node src/cli.mjs models`)**: Queries `codex debug models` (with automatic `--bundled` fallback) so any model supported by your Codex CLI / ChatGPT account (`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, etc.) can be inspected and selected dynamically via `model` or shorthand `model_aliases` (`sol`, `astra`, `terra`, `luna`).
 - **Separated Review vs. Execution Routing, Strict `deep` Guard & L4 Escalation (`light` | `standard` | `deep`)**: Profiles distinguish the **review layer** (`codex_review`: `light`/`standard` = `gpt-6.2-astra` `medium`, `deep` = `gpt-6.2-astra` `high`) from the **execution layer** (`codex_implement`: `light` = `gpt-6.2-sol` `high`, `standard` = `gpt-6.2-sol` `xhigh`, `deep` = `gpt-6.2-astra` `medium`). Heavy `deep` runs are capped at `quota.max_deep_runs_24h` (default `4` per 24h), while routine `astra/medium` reviews do not consume the heavy `deep` cap. Elevated combinations (`gpt-6.2-astra` + `xhigh` or any model at `max`) and `deep` runs beyond the 24h budget require explicit user approval via a local CLI order with `--approve-elevated`. `ultra` remains hard-blocked by policy.
