@@ -2,6 +2,11 @@
 
 These tags reconstruct the project milestones for its first public distribution. Each entry describes the implementation at that milestone.
 
+## Unreleased (v1.4 / v1.5)
+
+- **v1.4 (`WorkerAdapter` abstraction)**: Extracted `src/adapters/index.mjs` and `src/adapters/codex-cli.mjs`, enabling per-role adapter binding (`adapter: "codex-cli" | "deepseek-harness"`), adapter-isolated cooldowns/usage records, and `run_token`-based cancellation for non-PID HTTP workers.
+- **v1.5 (Built-in zero-dependency `deepseek-harness`)**: Added `src/adapters/deepseek-harness.mjs` with built-in model tiering (`light` = `deepseek-chat`, `standard`/`deep` = `deepseek-reasoner`), in-memory thinking-mode `reasoning_content` preservation, single-worker bounded tool loop (read-only + allowlist-checked file tools, no arbitrary shell), full-manifest review zero-mutation guard, SSRF/redirect defense, streaming response cap, pre-request token reservation, and stateless rework.
+
 ## 1.3.0
 
 Stable release completing P0–P3 milestones:

@@ -7,10 +7,11 @@ import {
   normalizeAccountWindow,
   readAccountRateLimits,
 } from './account-quota.mjs';
-import { runCodex } from './codex-runner.mjs';
+import { resolveDeepSeekConfig } from './adapters/deepseek-harness.mjs';
+import { getAdapter } from './adapters/index.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
-import { confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
+import { computeCandidateIdentity, confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
 import {
   BLOCKED_EFFORTS,
   discoverCodexModels,
@@ -141,10 +142,38 @@ function launchBudgetNextAction(taskId, launchLimit) {
   return `Inspect completed work via 'status ${taskId}', start a new task_id, or pass a higher max_launches on rework.`;
 }
 
-function collectSecretValues(policy) {
+function collectSecretValues(policy, runtime = null) {
+  const out = [];
   const envVar = policy?.auth?.api_key_env_var || 'OPENAI_API_KEY';
   const raw = process.env[envVar];
-  return typeof raw === 'string' && raw.trim().length >= 6 ? [raw.trim()] : [];
+  if (typeof raw === 'string' && raw.trim().length >= 6) out.push(raw.trim());
+  if (runtime) {
+    const dsVar = resolveDeepSeekConfig(runtime).api_key_env_var;
+    const dsRaw = process.env[dsVar];
+    if (typeof dsRaw === 'string' && dsRaw.trim().length >= 6 && !out.includes(dsRaw.trim())) {
+      out.push(dsRaw.trim());
+    }
+  }
+  return out;
+}
+
+function buildStatelessReworkPrompt(basePrompt, { gitExe, workspaceDir, existing, secrets = [] }) {
+  const sections = [basePrompt];
+  if (existing) {
+    const compact = buildCompactResult({ record: existing });
+    const summaryObj = {
+      previous_status: existing.status,
+      first_error: compact?.first_error || redactText(existing.error_summary || '', secrets) || null,
+      failed_command: compact?.failed_command || null,
+      audit_violations: existing.audit?.violations || [],
+    };
+    sections.push(`\n\n[Previous Attempt Summary]\n${JSON.stringify(summaryObj, null, 2)}`);
+  }
+  const diffRes = runGit(gitExe, workspaceDir, ['diff', '--stat']);
+  if (diffRes.status === 0 && diffRes.stdout.trim()) {
+    sections.push(`\n\n[Current Workspace Diff Summary]\n${diffRes.stdout.trim().slice(0, 4000)}`);
+  }
+  return sections.join('');
 }
 
 function cancelPath(stateDir, token) {
@@ -272,12 +301,15 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       };
     }
 
+    const adapter = getAdapter(resolvedProfile.adapter);
     const quotaStatus = getQuotaStatus(stateDir);
-    const isDeepOrHeavyAstra = isDeepQuotaRun({
-      profile: resolvedProfile.profile,
-      model: resolvedProfile.model,
-      reasoningEffort: resolvedProfile.reasoning_effort,
-    });
+    const isDeepOrHeavyAstra =
+      adapter.id === 'codex-cli' &&
+      isDeepQuotaRun({
+        profile: resolvedProfile.profile,
+        model: resolvedProfile.model,
+        reasoningEffort: resolvedProfile.reasoning_effort,
+      });
     if (policy.quota.max_deep_runs_24h > 0 && isDeepOrHeavyAstra) {
       const resId = `${order.task_id}-${runToken}-init`;
       const reserved = reserveDeepRunSlot(stateDir, {
@@ -312,9 +344,12 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       activeDeepReservationId = resId;
     }
 
-    let auth = resolveAuthStrategy({ runtime, order, quotaStatus });
+    let auth =
+      adapter.id === 'codex-cli'
+        ? resolveAuthStrategy({ runtime, order, quotaStatus })
+        : { method: 'api_key', fallback_used: false, env_var: resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var };
 
-    if (auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
+    if (adapter.id === 'codex-cli' && auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
       statusToSet = 'rate_limited';
       return {
         idempotent: false,
@@ -355,7 +390,8 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       mode: order.mode,
       base_commit: ws.base_commit,
       workspace_dir: workspaceDir,
-      codex_cli_version: runtime.codex_cli_version || null,
+      adapter: adapter.id,
+      codex_cli_version: adapter.id === 'codex-cli' ? (runtime.codex_cli_version || null) : null,
       profile: resolvedProfile.profile,
       model: resolvedProfile.model,
       reasoning_effort: resolvedProfile.reasoning_effort,
@@ -371,7 +407,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       requested_max_launches: launchLimit.requested_limit,
       run_attempts: existing?.run_attempts ?? [],
       verify_runs: Array.isArray(existing?.verify_runs) ? [...existing.verify_runs] : [],
-      session_id: order.session_id || existing?.session_id || null,
+      session_id: adapter.capabilities.supports_resume ? (order.session_id || existing?.session_id || null) : null,
       candidate_ref: null,
       audit: null,
       verify: null,
@@ -422,6 +458,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       const attempt = {
         id: `${attemptNum}.${reason === 'api_fallback' ? 2 : 1}`,
         reason,
+        adapter: adapter.id,
         profile: resolvedProfile.profile,
         model: resolvedProfile.model,
         reasoning_effort: resolvedProfile.reasoning_effort,
@@ -438,20 +475,47 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       writeTaskRecord(stateDir, baseRecord);
       const isMockBinary = Array.isArray(runtime.codex_prefix_args) && runtime.codex_prefix_args.length > 0;
       const shouldSampleWindow = Boolean(
-        policy.quota.sample_account_window && auth.method === 'chatgpt' && !isMockBinary
+        adapter.capabilities.supports_account_window &&
+          policy.quota.sample_account_window &&
+          auth.method === 'chatgpt' &&
+          !isMockBinary
       );
       const beforeAccountSnap = shouldSampleWindow
         ? await readAccountRateLimits({ runtime, apiKeyEnvVar: policy.auth.api_key_env_var })
         : null;
+      const shouldCheckReviewZeroMutation = Boolean(
+        order.mode === 'review' && !adapter.capabilities.supports_native_sandbox
+      );
+      const beforeReviewIdentity = shouldCheckReviewZeroMutation
+        ? computeCandidateIdentity({ gitExe: runtime.git_exe, projectRoot: workspaceDir })
+        : null;
+      const secretsForRun = collectSecretValues(policy, runtime);
+      const effectivePrompt =
+        !adapter.capabilities.supports_resume && reason === 'rework'
+          ? buildStatelessReworkPrompt(promptText, {
+              gitExe: runtime.git_exe,
+              workspaceDir,
+              existing: prevRecord,
+              secrets: secretsForRun,
+            })
+          : promptText;
       let result;
       try {
-        result = await runCodex({
+        result = await adapter.run({
           runtime,
           order: attemptOrder,
           sandboxMode: project.sandbox_mode,
           workspaceDir,
-          promptText,
-          prevRecord,
+          cwd: workspaceDir,
+          promptText: effectivePrompt,
+          prompt: effectivePrompt,
+          mode: order.mode,
+          profile: resolvedProfile.profile,
+          model: resolvedProfile.model,
+          allowedChanges: project.normalized_changes,
+          secretValues: secretsForRun,
+          timeoutSec: resolvedProfile.timeout_sec,
+          prevRecord: adapter.capabilities.supports_resume ? prevRecord : null,
           auth,
           signal: controller.signal,
           onPid: (pid) => {
@@ -466,6 +530,17 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         attempt.finished_at = new Date().toISOString();
         throw err;
       }
+      if (shouldCheckReviewZeroMutation && beforeReviewIdentity) {
+        const afterReviewIdentity = computeCandidateIdentity({ gitExe: runtime.git_exe, projectRoot: workspaceDir });
+        if (afterReviewIdentity.candidate_digest !== beforeReviewIdentity.candidate_digest) {
+          result = {
+            ...result,
+            status: 'failed',
+            final_text: '',
+            error_summary: 'review_workspace_mutated: read-only review adapter modified files in the workspace',
+          };
+        }
+      }
       statusToSet = result.status;
       Object.assign(attempt, {
         status: result.status,
@@ -474,7 +549,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         duration_ms: result.duration_ms,
         output_bytes: Buffer.byteLength(result.final_text || '', 'utf8'),
         usage: result.usage,
-        usage_source: result.usage ? 'codex_exec_json' : null,
+        usage_source: result.usage_source ?? (result.usage ? 'codex_exec_json' : null),
         session_id: result.session_id,
       });
       if (shouldSampleWindow && beforeAccountSnap?.ok) {
@@ -500,7 +575,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         baseRecord.status = statusToSet;
         baseRecord.error_summary = result.error_summary;
       }
-      const secrets = collectSecretValues(policy);
+      const secrets = collectSecretValues(policy, runtime);
       try {
         writeAttemptDetail(
           stateDir,
@@ -550,6 +625,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     let fallbackBlockedByLaunchBudget = false;
 
     if (
+      adapter.id === 'codex-cli' &&
       auth.method === 'chatgpt' &&
       runRes.status === 'rate_limited' &&
       order.auth_mode !== 'chatgpt' &&
@@ -897,7 +973,8 @@ export function executeCancelTask(taskId, { runtime }) {
     throw new Error(`Project '${rec.project_id}' lock is held by '${holder.task_id}', not '${rec.task_id}'`);
   }
 
-  if (holder.operation !== 'run' || rec.status !== 'running' || !holder.codex_pid || !isPidAlive(holder.pid)) {
+  const isChildPidAdapter = (rec.adapter || 'codex-cli') === 'codex-cli';
+  if (holder.operation !== 'run' || rec.status !== 'running' || !isPidAlive(holder.pid) || (isChildPidAdapter && !holder.codex_pid)) {
     return { cancelled: false, reason: 'no_active_worker', record: rec };
   }
   const file = cancelPath(stateDir, holder.run_token);
@@ -907,7 +984,7 @@ export function executeCancelTask(taskId, { runtime }) {
     if (err.code !== 'EEXIST') throw err;
   }
   const current = readLockHolder(stateDir, rec.project_id);
-  if (current?.run_token !== holder.run_token || !current.codex_pid) {
+  if (current?.run_token !== holder.run_token || (isChildPidAdapter && !current.codex_pid)) {
     fs.rmSync(file, { force: true });
     return { cancelled: false, reason: 'worker_finished', record: readTaskRecord(stateDir, taskId) };
   }

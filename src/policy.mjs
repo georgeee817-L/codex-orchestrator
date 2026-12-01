@@ -6,6 +6,8 @@ export function booleanFlag(value, field) {
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEEPSEEK_TIER_DEFAULTS } from './adapters/deepseek-harness.mjs';
+import { DEFAULT_ADAPTER_ID, normalizeAdapterId } from './adapters/index.mjs';
 import {
   assertValidEffort,
   BLOCKED_EFFORTS,
@@ -128,6 +130,9 @@ function normalizeModeProfile(rawMode, fallback, modelAliases, label) {
     throw new Error(`Invalid ${label}: must be an object`);
   }
   const src = rawMode || {};
+  const adapter = src.adapter !== undefined && src.adapter !== null
+    ? normalizeAdapterId(src.adapter)
+    : (fallback.adapter || DEFAULT_ADAPTER_ID);
   const effort = src.reasoning_effort !== undefined && src.reasoning_effort !== null
     ? assertValidEffort(src.reasoning_effort, label)
     : fallback.reasoning_effort;
@@ -137,7 +142,7 @@ function normalizeModeProfile(rawMode, fallback, modelAliases, label) {
   const reasoningSummary = src.reasoning_summary !== undefined && src.reasoning_summary !== null
     ? String(src.reasoning_summary)
     : fallback.reasoning_summary;
-  return { model, reasoning_effort: effort, reasoning_summary: reasoningSummary };
+  return { adapter, model, reasoning_effort: effort, reasoning_summary: reasoningSummary };
 }
 
 /**
@@ -159,6 +164,9 @@ export function normalizeRuntimePolicy(cfg = {}) {
         review: { model: null, reasoning_effort: 'high', reasoning_summary: 'detailed' },
         implement: { model: null, reasoning_effort: 'high', reasoning_summary: 'detailed' },
       };
+      const adapter = raw.adapter !== undefined && raw.adapter !== null
+        ? normalizeAdapterId(raw.adapter)
+        : (base.adapter || DEFAULT_ADAPTER_ID);
       const effort = raw.reasoning_effort !== undefined && raw.reasoning_effort !== null
         ? assertValidEffort(raw.reasoning_effort, `profile '${name}'`)
         : base.reasoning_effort;
@@ -168,14 +176,15 @@ export function normalizeRuntimePolicy(cfg = {}) {
       const summary = raw.reasoning_summary !== undefined && raw.reasoning_summary !== null
         ? String(raw.reasoning_summary)
         : base.reasoning_summary;
-      const hasFlatOverride = raw.model !== undefined || raw.reasoning_effort !== undefined || raw.reasoning_summary !== undefined;
+      const hasFlatOverride = raw.adapter !== undefined || raw.model !== undefined || raw.reasoning_effort !== undefined || raw.reasoning_summary !== undefined;
       const reviewBase = hasFlatOverride && raw.review === undefined
-        ? { model, reasoning_effort: effort, reasoning_summary: summary }
-        : (base.review || { model, reasoning_effort: effort, reasoning_summary: summary });
+        ? { adapter, model, reasoning_effort: effort, reasoning_summary: summary }
+        : (base.review || { adapter, model, reasoning_effort: effort, reasoning_summary: summary });
       const implBase = hasFlatOverride && raw.implement === undefined
-        ? { model, reasoning_effort: effort, reasoning_summary: summary }
-        : (base.implement || { model, reasoning_effort: effort, reasoning_summary: summary });
+        ? { adapter, model, reasoning_effort: effort, reasoning_summary: summary }
+        : (base.implement || { adapter, model, reasoning_effort: effort, reasoning_summary: summary });
       profiles[name] = {
+        adapter,
         model,
         reasoning_effort: effort,
         reasoning_summary: summary,
@@ -411,9 +420,21 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
   }
   const modeProfile = selectedProfile ? (selectedProfile[mode] || selectedProfile) : null;
 
-  const model = order.model !== undefined && order.model !== null && String(order.model).trim() !== ''
-    ? resolveModelAlias(order.model, policy.model_aliases)
-    : (modeProfile?.model ?? selectedProfile?.model ?? null);
+  // Resolve adapter FIRST before model/effort/auth
+  const adapter = normalizeAdapterId(
+    order.adapter !== undefined && order.adapter !== null && String(order.adapter).trim() !== ''
+      ? order.adapter
+      : (modeProfile?.adapter ?? selectedProfile?.adapter ?? DEFAULT_ADAPTER_ID)
+  );
+
+  let model;
+  if (order.model !== undefined && order.model !== null && String(order.model).trim() !== '') {
+    model = resolveModelAlias(order.model, policy.model_aliases);
+  } else if (adapter === 'deepseek-harness' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'deepseek-harness') {
+    model = DEEPSEEK_TIER_DEFAULTS[profileName]?.model || 'deepseek-reasoner';
+  } else {
+    model = modeProfile?.model ?? selectedProfile?.model ?? (adapter === 'deepseek-harness' ? 'deepseek-reasoner' : null);
+  }
 
   const rawEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
     ? order.reasoning_effort
@@ -429,9 +450,10 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
     ? Number(order.timeout_sec)
     : Number(selectedProfile?.timeouts_sec?.[mode] ?? runtime.default_timeouts_sec?.[mode] ?? fallbackTimeout);
 
-  const elev = isElevatedTier({ model, reasoningEffort });
+  const elev = adapter === 'codex-cli' ? isElevatedTier({ model, reasoningEffort }) : { elevated: false, reason: null };
 
   return {
+    adapter,
     profile: profileName,
     model,
     reasoning_effort: reasoningEffort,
@@ -780,6 +802,7 @@ export function recordRunOutcome(stateDir, entry, runtime = null, nowMs = Date.n
 
     state.recent_runs.push({
       task_id: entry.task_id || null,
+      adapter: entry.adapter || DEFAULT_ADAPTER_ID,
       at: atIso,
       mode: entry.mode || null,
       profile: entry.profile || null,
@@ -794,7 +817,7 @@ export function recordRunOutcome(stateDir, entry, runtime = null, nowMs = Date.n
       state.recent_runs = state.recent_runs.slice(-MAX_RECENT_RUNS);
     }
 
-    if (entry.auth_method === 'chatgpt') {
+    if ((entry.adapter || DEFAULT_ADAPTER_ID) === 'codex-cli' && entry.auth_method === 'chatgpt') {
       if (entry.status === 'rate_limited') {
         const cooldownSec = parseRetryAfterSec(
           entry.error_summary || '',
