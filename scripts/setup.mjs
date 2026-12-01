@@ -227,7 +227,22 @@ function isUnmodifiedV12EarlyProfiles(profiles) {
     return false;
   }
   const hasModeSplit = Boolean(profiles.light?.review || profiles.standard?.review || profiles.deep?.review);
-  if (hasModeSplit) return false;
+  if (hasModeSplit) {
+    return (
+      profiles.light?.review?.model === 'gpt-6.2-astra' &&
+      profiles.light?.review?.reasoning_effort === 'medium' &&
+      profiles.light?.implement?.model === 'gpt-6.2-sol' &&
+      profiles.light?.implement?.reasoning_effort === 'medium' &&
+      profiles.standard?.review?.model === 'gpt-6.2-astra' &&
+      profiles.standard?.review?.reasoning_effort === 'medium' &&
+      profiles.standard?.implement?.model === 'gpt-6.2-sol' &&
+      profiles.standard?.implement?.reasoning_effort === 'high' &&
+      profiles.deep?.review?.model === 'gpt-6.2-astra' &&
+      profiles.deep?.review?.reasoning_effort === 'high' &&
+      profiles.deep?.implement?.model === 'gpt-6.2-astra' &&
+      profiles.deep?.implement?.reasoning_effort === 'high'
+    );
+  }
   return (
     profiles.light?.model === 'gpt-6.2-sol' &&
     (profiles.light?.reasoning_effort === 'high' || profiles.light?.reasoning_effort === 'medium') &&

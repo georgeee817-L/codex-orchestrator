@@ -79,7 +79,7 @@ export const DEFAULT_PROFILES = Object.freeze({
     }),
     implement: Object.freeze({
       model: 'gpt-6.2-astra',
-      reasoning_effort: 'high',
+      reasoning_effort: 'medium',
       reasoning_summary: 'detailed',
     }),
   }),

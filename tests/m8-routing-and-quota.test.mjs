@@ -134,6 +134,12 @@ test('M8.1: resolveExecutionProfile handles v1.0 defaults, profiles, overrides, 
   assert.equal(deep.reasoning_effort, 'high');
   assert.equal(deep.timeout_sec, 480);
 
+  const deepImpl = resolveExecutionProfile({ runtime: baseRt, order: { mode: 'implement', profile: 'deep' } });
+  assert.equal(deepImpl.profile, 'deep');
+  assert.equal(deepImpl.model, 'gpt-6.2-astra');
+  assert.equal(deepImpl.reasoning_effort, 'medium');
+  assert.equal(deepImpl.timeout_sec, 900);
+
   // Order overrides win over profile
   const overridden = resolveExecutionProfile({
     runtime: baseRt,

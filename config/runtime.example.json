@@ -64,7 +64,7 @@
       },
       "implement": {
         "model": "gpt-6.2-astra",
-        "reasoning_effort": "high",
+        "reasoning_effort": "medium",
         "reasoning_summary": "detailed"
       }
     }
