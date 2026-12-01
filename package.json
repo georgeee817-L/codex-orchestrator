@@ -11,6 +11,8 @@
     "doctor": "node scripts/setup.mjs doctor",
     "models": "node src/cli.mjs models",
     "cleanup": "node src/cli.mjs cleanup",
+    "demo:contract": "node examples/contract-mismatch-demo/run-demo.mjs",
+    "report:metrics": "node scripts/benchmark-report.mjs",
     "mcp": "node src/mcp-adapter.mjs",
     "test": "node --test tests/*.test.mjs"
   }

@@ -104,6 +104,10 @@ node src/cli.mjs cancel <task_id>
 node src/cli.mjs doctor
 node src/cli.mjs cleanup [--project <id>] [--include-failed] [--dry-run]
 node src/cli.mjs unlock <project_id> --force-reconciled
+
+# Reproducible cross-module contract-mismatch demo (zero quota cost) & local workflow metrics report
+npm run demo:contract
+npm run report:metrics
 ```
 
 The estimate command and MCP tool `codex_estimate_usage` use completed work orders from the same project, mode, model, reasoning profile, and authentication method. The first estimate needs three complete samples. Pass an existing task ID to refresh the remaining range using its recorded input and output tokens. Account quota feasibility is shown as unknown.

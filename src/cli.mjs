@@ -423,7 +423,10 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       baseRecord.launch_count += 1;
       baseRecord.run_attempts.push(attempt);
       writeTaskRecord(stateDir, baseRecord);
-      const shouldSampleWindow = Boolean(policy.quota.sample_account_window && auth.method === 'chatgpt');
+      const isMockBinary = Array.isArray(runtime.codex_prefix_args) && runtime.codex_prefix_args.length > 0;
+      const shouldSampleWindow = Boolean(
+        policy.quota.sample_account_window && auth.method === 'chatgpt' && !isMockBinary
+      );
       const beforeAccountSnap = shouldSampleWindow
         ? await readAccountRateLimits({ runtime, apiKeyEnvVar: policy.auth.api_key_env_var })
         : null;
