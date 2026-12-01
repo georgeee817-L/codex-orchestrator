@@ -40,18 +40,48 @@ export const DEFAULT_PROFILES = Object.freeze({
     reasoning_effort: 'medium',
     reasoning_summary: 'concise',
     timeouts_sec: Object.freeze({ review: 240, implement: 420 }),
+    review: Object.freeze({
+      model: 'gpt-6.2-astra',
+      reasoning_effort: 'medium',
+      reasoning_summary: 'concise',
+    }),
+    implement: Object.freeze({
+      model: 'gpt-6.2-sol',
+      reasoning_effort: 'medium',
+      reasoning_summary: 'concise',
+    }),
   }),
   standard: Object.freeze({
     model: 'gpt-6.2-sol',
     reasoning_effort: 'high',
     reasoning_summary: 'detailed',
     timeouts_sec: Object.freeze({ review: 360, implement: 720 }),
+    review: Object.freeze({
+      model: 'gpt-6.2-astra',
+      reasoning_effort: 'medium',
+      reasoning_summary: 'detailed',
+    }),
+    implement: Object.freeze({
+      model: 'gpt-6.2-sol',
+      reasoning_effort: 'high',
+      reasoning_summary: 'detailed',
+    }),
   }),
   deep: Object.freeze({
     model: 'gpt-6.2-astra',
     reasoning_effort: 'high',
     reasoning_summary: 'detailed',
     timeouts_sec: Object.freeze({ review: 480, implement: 900 }),
+    review: Object.freeze({
+      model: 'gpt-6.2-astra',
+      reasoning_effort: 'high',
+      reasoning_summary: 'detailed',
+    }),
+    implement: Object.freeze({
+      model: 'gpt-6.2-astra',
+      reasoning_effort: 'high',
+      reasoning_summary: 'detailed',
+    }),
   }),
 });
 
@@ -85,9 +115,28 @@ function cloneDefaultProfiles() {
       reasoning_effort: p.reasoning_effort,
       reasoning_summary: p.reasoning_summary,
       timeouts_sec: { ...p.timeouts_sec },
+      review: { ...p.review },
+      implement: { ...p.implement },
     };
   }
   return out;
+}
+
+function normalizeModeProfile(rawMode, fallback, modelAliases, label) {
+  if (rawMode !== undefined && rawMode !== null && (typeof rawMode !== 'object' || Array.isArray(rawMode))) {
+    throw new Error(`Invalid ${label}: must be an object`);
+  }
+  const src = rawMode || {};
+  const effort = src.reasoning_effort !== undefined && src.reasoning_effort !== null
+    ? assertValidEffort(src.reasoning_effort, label)
+    : fallback.reasoning_effort;
+  const model = src.model !== undefined
+    ? resolveModelAlias(src.model, modelAliases)
+    : fallback.model;
+  const reasoningSummary = src.reasoning_summary !== undefined && src.reasoning_summary !== null
+    ? String(src.reasoning_summary)
+    : fallback.reasoning_summary;
+  return { model, reasoning_effort: effort, reasoning_summary: reasoningSummary };
 }
 
 /**
@@ -106,6 +155,8 @@ export function normalizeRuntimePolicy(cfg = {}) {
         reasoning_effort: 'high',
         reasoning_summary: 'detailed',
         timeouts_sec: { review: 300, implement: 600 },
+        review: { model: null, reasoning_effort: 'high', reasoning_summary: 'detailed' },
+        implement: { model: null, reasoning_effort: 'high', reasoning_summary: 'detailed' },
       };
       const effort = raw.reasoning_effort !== undefined && raw.reasoning_effort !== null
         ? assertValidEffort(raw.reasoning_effort, `profile '${name}'`)
@@ -113,16 +164,26 @@ export function normalizeRuntimePolicy(cfg = {}) {
       const model = raw.model !== undefined
         ? resolveModelAlias(raw.model, modelAliases)
         : base.model;
+      const summary = raw.reasoning_summary !== undefined && raw.reasoning_summary !== null
+        ? String(raw.reasoning_summary)
+        : base.reasoning_summary;
+      const hasFlatOverride = raw.model !== undefined || raw.reasoning_effort !== undefined || raw.reasoning_summary !== undefined;
+      const reviewBase = hasFlatOverride && raw.review === undefined
+        ? { model, reasoning_effort: effort, reasoning_summary: summary }
+        : (base.review || { model, reasoning_effort: effort, reasoning_summary: summary });
+      const implBase = hasFlatOverride && raw.implement === undefined
+        ? { model, reasoning_effort: effort, reasoning_summary: summary }
+        : (base.implement || { model, reasoning_effort: effort, reasoning_summary: summary });
       profiles[name] = {
         model,
         reasoning_effort: effort,
-        reasoning_summary: raw.reasoning_summary !== undefined && raw.reasoning_summary !== null
-          ? String(raw.reasoning_summary)
-          : base.reasoning_summary,
+        reasoning_summary: summary,
         timeouts_sec: {
           review: Number(raw.timeouts_sec?.review ?? base.timeouts_sec.review),
           implement: Number(raw.timeouts_sec?.implement ?? base.timeouts_sec.implement),
         },
+        review: normalizeModeProfile(raw.review, reviewBase, modelAliases, `profile '${name}'.review`),
+        implement: normalizeModeProfile(raw.implement, implBase, modelAliases, `profile '${name}'.implement`),
       };
     }
   }
@@ -268,9 +329,21 @@ const EFFORT_RANK = Object.freeze({
 });
 
 /**
- * Enforce quota.allowed_profiles hard boundary against both profile name and effective model/effort overrides.
+ * Return true when a run consumes the 24h heavy deep/Astra budget
+ * (profile='deep', or Astra-class model at reasoning_effort >= 'high').
+ * Routine Astra medium/low reviews do not burn the heavy deep budget.
  */
-export function checkAllowedProfile({ policy, resolvedProfile }) {
+export function isDeepQuotaRun({ profile, model, reasoningEffort }) {
+  if (profile === 'deep') return true;
+  if (!isAstraModel(model)) return false;
+  const rank = EFFORT_RANK[String(reasoningEffort || '').trim()] ?? -1;
+  return rank >= EFFORT_RANK.high;
+}
+
+/**
+ * Enforce quota.allowed_profiles hard boundary against both profile name and mode-specific model/effort overrides.
+ */
+export function checkAllowedProfile({ policy, resolvedProfile, mode = 'review' }) {
   const allowed = policy?.quota?.allowed_profiles;
   if (!Array.isArray(allowed)) {
     return { allowed: true, reason: null, allowed_profiles: null };
@@ -285,19 +358,21 @@ export function checkAllowedProfile({ policy, resolvedProfile }) {
       allowed_profiles: allowed,
     };
   }
+  const activeMode = mode === 'implement' ? 'implement' : 'review';
   const allowedModels = new Set();
   let maxAllowedEffortRank = -1;
   for (const name of allowed) {
     const p = policy.profiles?.[name];
     if (!p) continue;
-    if (p.model) allowedModels.add(p.model);
-    const rank = EFFORT_RANK[p.reasoning_effort] ?? -1;
+    const mp = p[activeMode] || p;
+    if (mp.model) allowedModels.add(mp.model);
+    const rank = EFFORT_RANK[mp.reasoning_effort] ?? -1;
     if (rank > maxAllowedEffortRank) maxAllowedEffortRank = rank;
   }
   if (allowedModels.size > 0 && resolvedProfile?.model && !allowedModels.has(resolvedProfile.model)) {
     return {
       allowed: false,
-      reason: `Model '${resolvedProfile.model}' is not permitted by quota.allowed_profiles (${allowed.join(', ')})`,
+      reason: `Model '${resolvedProfile.model}' is not permitted for ${activeMode} by quota.allowed_profiles (${allowed.join(', ')})`,
       allowed_profiles: allowed,
     };
   }
@@ -305,7 +380,7 @@ export function checkAllowedProfile({ policy, resolvedProfile }) {
   if (maxAllowedEffortRank >= 0 && effRank > maxAllowedEffortRank) {
     return {
       allowed: false,
-      reason: `Reasoning effort '${resolvedProfile.reasoning_effort}' exceeds quota.allowed_profiles (${allowed.join(', ')})`,
+      reason: `Reasoning effort '${resolvedProfile.reasoning_effort}' exceeds ${activeMode} limit of quota.allowed_profiles (${allowed.join(', ')})`,
       allowed_profiles: allowed,
     };
   }
@@ -313,7 +388,7 @@ export function checkAllowedProfile({ policy, resolvedProfile }) {
 }
 
 /**
- * Resolve execution capability profile and explicit order overrides.
+ * Resolve execution capability profile and explicit order overrides (mode-aware for review vs implement).
  */
 export function resolveExecutionProfile({ runtime = {}, order = {} }) {
   const policy = normalizeRuntimePolicy(runtime);
@@ -328,19 +403,20 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
       );
     }
   }
+  const modeProfile = selectedProfile ? (selectedProfile[mode] || selectedProfile) : null;
 
   const model = order.model !== undefined && order.model !== null && String(order.model).trim() !== ''
     ? resolveModelAlias(order.model, policy.model_aliases)
-    : (selectedProfile?.model ?? null);
+    : (modeProfile?.model ?? selectedProfile?.model ?? null);
 
   const rawEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
     ? order.reasoning_effort
-    : (selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'high');
+    : (modeProfile?.reasoning_effort || selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'high');
   const reasoningEffort = assertValidEffort(rawEffort);
 
   const reasoningSummary = order.reasoning_summary !== undefined && order.reasoning_summary !== null
     ? String(order.reasoning_summary)
-    : (selectedProfile?.reasoning_summary || runtime.default_reasoning_summary || 'detailed');
+    : (modeProfile?.reasoning_summary || selectedProfile?.reasoning_summary || runtime.default_reasoning_summary || 'detailed');
 
   const fallbackTimeout = mode === 'implement' ? 900 : 300;
   const timeoutSec = order.timeout_sec !== undefined && order.timeout_sec !== null
@@ -543,7 +619,7 @@ function computeQuotaStatusFromState(state, nowMs = Date.now()) {
     const profKey = r.profile === 'light' || r.profile === 'standard' || r.profile === 'deep' ? r.profile : 'other';
     totals24h.by_profile[profKey] += 1;
     const isNonExecutingErr = r.status === 'auth_required' || r.status === 'model_unsupported';
-    if (!isNonExecutingErr && (r.profile === 'deep' || isAstraModel(r.model))) {
+    if (!isNonExecutingErr && isDeepQuotaRun({ profile: r.profile, model: r.model, reasoningEffort: r.reasoning_effort })) {
       totals24h.deep_runs += 1;
     }
     if (!isNonExecutingErr && isElevatedTier({ model: r.model, reasoningEffort: r.reasoning_effort }).elevated) {

@@ -22,26 +22,27 @@ Use the `codex-orchestrator` MCP tools (or `node src/cli.mjs`) to collaborate wi
 
 Before dispatching any `codex_review` or `codex_implement` call, Antigravity MUST perform a zero-cost pre-flight routing assessment (never burn an extra GPT call just to pick a profile):
 
-| Tier | Profile | Model / Effort / Timeout | Use When |
-| :--- | :--- | :--- | :--- |
-| **L0: Skip GPT** | — | — | Quick file lookups, doc/comment tweaks, deterministic <=10-line edits, or running local tests to diagnose trivial errors |
-| **L1: Light** | `profile: "light"` | `gpt-6.2-sol` / `medium` / 240s–420s | Routine single-file/glue modules, unit test additions, single-point `rework` fixes, lightweight code checks |
-| **L2: Standard** | `profile: "standard"` | `gpt-6.2-sol` / `high` / 360s–720s (500k ctx) | **Primary workhorse (85%–90%+ of calls)**: Normal Stage 2 architecture/contract reviews, almost all Stage 4 module implementations (including locked-contract high-risk modules), multi-point `rework`, and Stage 5 combined-diff reviews |
-| **L3: Deep** | `profile: "deep"` | `gpt-6.2-astra` / `high` / 480s–900s | **Strictly rationed autonomous ceiling (~4x quota cost; capped at `quota.max_deep_runs_24h`, default 4/24h)**: ONLY when meeting the 3-criterion admission whitelist below |
-| **L4: Elevated (User-Approved)** | Explicit `model` / `reasoning_effort` + `local CLI approval` | `gpt-6.2-sol` / `xhigh`, `gpt-6.2-astra` / `xhigh`, `sol`·`astra` / `max`, or `deep` above 24h cap | **Requires explicit user approval first**: Complex 500k-ctx contract analysis (`sol/xhigh`), subtle multi-module race/security/rollback invariants (`astra/xhigh`), stubborn root-cause bugs (`max`), or extra `deep` runs beyond the 24h budget |
+| Tier | Profile | Review Layer (`codex_review`) | Execution Layer (`codex_implement`) | Use When |
+| :--- | :--- | :--- | :--- | :--- |
+| **L0: Skip GPT** | — | — | — | Quick file lookups, doc/comment tweaks, deterministic <=10-line edits, or running local tests to diagnose trivial errors |
+| **L1: Light** | `profile: "light"` | `gpt-6.2-astra` / `medium` / 240s | `gpt-6.2-sol` / `medium` / 420s | Routine single-file/glue modules, unit tests, single-point `rework`, lightweight code checks |
+| **L2: Standard** | `profile: "standard"` | `gpt-6.2-astra` / `medium` / 360s | `gpt-6.2-sol` / `high` / 720s (500k ctx) | **Primary workhorse (85%–90%+ of calls)**: Normal Stage 2 adversarial design/contract reviews (`astra/medium`), almost all Stage 4 module implementations (`sol/high`), multi-point `rework`, and Stage 5 combined-diff reviews |
+| **L3: Deep** | `profile: "deep"` | `gpt-6.2-astra` / `high` / 480s | `gpt-6.2-astra` / `high` / 900s | **Strictly rationed autonomous ceiling (capped at `quota.max_deep_runs_24h`, default 4/24h)**: ONLY when meeting the 3-criterion admission whitelist below |
+| **L4: Elevated (User-Approved)** | Explicit `model` / `reasoning_effort` + `local CLI approval` | `xhigh` / `max` or `deep` above 24h cap | `xhigh` / `max` or `deep` above 24h cap | **Requires explicit user approval first**: Complex 500k-ctx contract analysis (`sol/xhigh`), subtle multi-module race/security/rollback invariants (`astra/xhigh`), stubborn root-cause bugs (`max`), or extra `deep` runs beyond the 24h budget |
 
-- **Strict `deep` (`gpt-6.2-astra`) Admission & Anti-Waste Policy (严格限制 Deep 档适用范围)**:
-  - **Sol-First Rule**: Always default to `light` or `standard` (`gpt-6.2-sol`). `gpt-6.2-sol` provides a **500k context window** (~1.8x larger than Astra's 272k) at ~4x lower quota cost — prefer `standard` even on large multi-file reviews or locked-contract modules.
-  - **3-Criterion Positive Whitelist (must satisfy at least ONE to justify `profile: "deep"` / `astra`)**:
+- **Separated Review vs. Execution Routing & Strict `deep` Admission (评审层与执行层分流)**:
+  - **Review Layer (`codex_review`) = Astra-First (`medium` / `high`)**: Adversarial design reviews and code audits default to **`gpt-6.2-astra` + `medium`** (`light`/`standard`, does NOT burn the 24h heavy `deep` cap), reserving **`gpt-6.2-astra` + `high`** (`deep`) strictly for high-blast-radius blind reviews or security/concurrency red-team audits.
+  - **Execution Layer (`codex_implement`) = Sol-First (`medium` / `high`)**: Isolated worktree coding defaults to **`gpt-6.2-sol` + `medium`/`high`** (500k context, ~4x lower quota cost). Only escalate `codex_implement` to `deep` (`gpt-6.2-astra/high`) under whitelist criterion #3.
+  - **3-Criterion Positive Whitelist (must satisfy at least ONE to justify `profile: "deep"` = `gpt-6.2-astra/high`)**:
     1. **High-blast-radius Stage 2 blind review**: Security/auth/permission/sandbox boundaries, process/lock concurrency, atomic rollback/persistence invariants, or destructive production operations/migrations.
     2. **Focused security / race-condition / data-corruption red-team audit**.
-    3. **Complex root-cause bug or kernel-level invariant implementation** ONLY after `standard` (`gpt-6.2-sol/high`) failed to isolate/solve it, or where automated tests cannot cover subtle concurrency/rollback invariants.
-  - **Explicit Prohibition List (NEVER use `deep` / `astra` for)**:
+    3. **Complex root-cause bug or kernel-level invariant implementation** ONLY after `standard` (`gpt-6.2-sol/high` for implement or `gpt-6.2-astra/medium` for review) failed to isolate/solve it, or where automated tests cannot cover subtle concurrency/rollback invariants.
+  - **Explicit Prohibition List (NEVER use `deep` / `astra/high` for)**:
     - CRUD, UI, glue code, config files, scripts, documentation, or unit tests.
-    - Routine Stage 4 module implementations whose Stage 3 interface contracts are already locked (use `standard` or `light`).
+    - Routine Stage 4 module implementations whose Stage 3 interface contracts are already locked (use `standard` = `sol/high` or `light` = `sol/medium`).
     - Normal `rework` fixes (`light` for single-point, `standard` for multi-point).
-    - Small/medium feature Stage 2 design reviews (use `standard`).
-    - Routine Stage 5 combined-diff reviews (use 500k-ctx `standard`).
+    - Small/medium feature Stage 2 design reviews (use `standard` = `astra/medium`).
+    - Routine Stage 5 combined-diff reviews (use `standard` = `astra/medium`, or pass `model: "sol"` if the diff exceeds Astra's 272k context).
   - **Budget & Mandatory Justification**:
     - Soft cap **<= 1–2 `deep` calls per feature/milestone**. Never run consecutive `deep` calls across multiple Stage 4 modules without explicit user approval.
     - Before dispatching `profile: "deep"` (or any `astra` model), explicitly state **which whitelist criterion (1 / 2 / 3)** is satisfied and **why `standard` (`gpt-6.2-sol/high`) cannot handle it**; if no concrete security/concurrency/invariant reason exists, immediately downgrade to `standard`.

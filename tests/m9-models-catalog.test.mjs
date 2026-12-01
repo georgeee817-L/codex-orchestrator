@@ -480,10 +480,10 @@ test('M9.6: autonomous tiers (sol/medium, sol/high, astra/high) run freely while
       ],
     };
 
-    // 1. Autonomous light (sol/medium), standard (sol/high), and deep (astra/high) succeed without approve_elevated
+    // 1. Autonomous review tiers (light=astra/medium, standard=astra/medium, deep=astra/high) succeed without approve_elevated
     for (const [id, prof, expModel, expEffort] of [
-      ['T-LIGHT-AUTO', 'light', 'gpt-6.2-sol', 'medium'],
-      ['T-STD-AUTO', 'standard', 'gpt-6.2-sol', 'high'],
+      ['T-LIGHT-AUTO', 'light', 'gpt-6.2-astra', 'medium'],
+      ['T-STD-AUTO', 'standard', 'gpt-6.2-astra', 'medium'],
       ['T-DEEP-AUTO', 'deep', 'gpt-6.2-astra', 'high'],
     ]) {
       const p = path.join(ordersDir, `${id}.order.json`);
@@ -516,6 +516,7 @@ test('M9.6: autonomous tiers (sol/medium, sol/high, astra/high) run freely while
         mode: 'review',
         base_commit: head,
         profile: 'standard',
+        model: 'gpt-6.2-sol',
         reasoning_effort: 'xhigh',
         prompt: 'elevated sol xhigh review',
       }),
@@ -628,7 +629,7 @@ test('M9.7: 24h deep/Astra budget enforces quota.max_deep_runs_24h while allowin
     assert.equal(fs.existsSync(path.join(stateDir, 'tasks', 'T-BUDGET-DEEP-3.json')), false);
     assert.equal(getQuotaStatus(stateDir).totals_24h.deep_runs, 2);
 
-    // 3. standard (gpt-6.2-sol/high) still runs freely while deep budget is exhausted
+    // 3. standard review (gpt-6.2-astra/medium) still runs freely while heavy deep (astra/high) budget is exhausted
     const stdPath = path.join(ordersDir, 'T-BUDGET-STD.order.json');
     fs.writeFileSync(
       stdPath,
@@ -638,13 +639,14 @@ test('M9.7: 24h deep/Astra budget enforces quota.max_deep_runs_24h while allowin
         mode: 'review',
         base_commit: head,
         profile: 'standard',
-        prompt: 'standard sol run',
+        prompt: 'standard astra medium review run',
       }),
       'utf8'
     );
     const rStd = await executeRunOrder(stdPath, { runtime, projectsConfig });
     assert.equal(rStd.record.status, 'verified_ready_to_apply');
-    assert.equal(rStd.record.model, 'gpt-6.2-sol');
+    assert.equal(rStd.record.model, 'gpt-6.2-astra');
+    assert.equal(rStd.record.reasoning_effort, 'medium');
     assert.equal(getQuotaStatus(stateDir).totals_24h.deep_runs, 2);
 
     // 4. runDoctor emits a warn hint when deep_runs >= max_deep_runs_24h

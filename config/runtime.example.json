@@ -18,6 +18,16 @@
       "timeouts_sec": {
         "review": 240,
         "implement": 420
+      },
+      "review": {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium",
+        "reasoning_summary": "concise"
+      },
+      "implement": {
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "medium",
+        "reasoning_summary": "concise"
       }
     },
     "standard": {
@@ -27,6 +37,16 @@
       "timeouts_sec": {
         "review": 360,
         "implement": 720
+      },
+      "review": {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "medium",
+        "reasoning_summary": "detailed"
+      },
+      "implement": {
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "high",
+        "reasoning_summary": "detailed"
       }
     },
     "deep": {
@@ -36,6 +56,16 @@
       "timeouts_sec": {
         "review": 480,
         "implement": 900
+      },
+      "review": {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high",
+        "reasoning_summary": "detailed"
+      },
+      "implement": {
+        "model": "gpt-6.2-astra",
+        "reasoning_effort": "high",
+        "reasoning_summary": "detailed"
       }
     }
   },

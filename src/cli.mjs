@@ -15,7 +15,7 @@ import {
   checkAllowedProfile,
   clearQuotaCooldown,
   getQuotaStatus,
-  isAstraModel,
+  isDeepQuotaRun,
   normalizeRuntimePolicy,
   recordRunOutcome,
   resolveAuthStrategy,
@@ -189,7 +189,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
 
     const policy = normalizeRuntimePolicy(runtime);
     const resolvedProfile = resolveExecutionProfile({ runtime, order });
-    const profileCheck = checkAllowedProfile({ policy, resolvedProfile });
+    const profileCheck = checkAllowedProfile({ policy, resolvedProfile, mode: order.mode });
     if (!profileCheck.allowed) {
       statusToSet = 'profile_not_allowed';
       return {
@@ -251,10 +251,14 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     }
 
     const quotaStatus = getQuotaStatus(stateDir);
-    const isDeepOrAstra = resolvedProfile.profile === 'deep' || isAstraModel(resolvedProfile.model);
+    const isDeepOrHeavyAstra = isDeepQuotaRun({
+      profile: resolvedProfile.profile,
+      model: resolvedProfile.model,
+      reasoningEffort: resolvedProfile.reasoning_effort,
+    });
     if (
       policy.quota.max_deep_runs_24h > 0 &&
-      isDeepOrAstra &&
+      isDeepOrHeavyAstra &&
       quotaStatus.totals_24h.deep_runs >= policy.quota.max_deep_runs_24h &&
       !order.approve_elevated
     ) {

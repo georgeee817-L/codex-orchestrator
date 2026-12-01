@@ -226,13 +226,15 @@ function isUnmodifiedV12EarlyProfiles(profiles) {
   if (keys.length !== 3 || keys[0] !== 'deep' || keys[1] !== 'light' || keys[2] !== 'standard') {
     return false;
   }
+  const hasModeSplit = Boolean(profiles.light?.review || profiles.standard?.review || profiles.deep?.review);
+  if (hasModeSplit) return false;
   return (
     profiles.light?.model === 'gpt-6.2-sol' &&
-    profiles.light?.reasoning_effort === 'high' &&
+    (profiles.light?.reasoning_effort === 'high' || profiles.light?.reasoning_effort === 'medium') &&
     profiles.light?.timeouts_sec?.review === 240 &&
     profiles.light?.timeouts_sec?.implement === 420 &&
     profiles.standard?.model === 'gpt-6.2-sol' &&
-    profiles.standard?.reasoning_effort === 'xhigh' &&
+    (profiles.standard?.reasoning_effort === 'xhigh' || profiles.standard?.reasoning_effort === 'high') &&
     profiles.standard?.timeouts_sec?.review === 360 &&
     profiles.standard?.timeouts_sec?.implement === 720 &&
     profiles.deep?.model === 'gpt-6.2-astra' &&

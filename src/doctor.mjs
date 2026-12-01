@@ -235,6 +235,8 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
         {
           model: v.model,
           reasoning_effort: v.reasoning_effort,
+          review: v.review,
+          implement: v.implement,
           timeouts_sec: v.timeouts_sec,
         },
       ])
