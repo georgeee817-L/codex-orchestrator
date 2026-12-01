@@ -12,6 +12,7 @@ import {
 } from './models.mjs';
 import {
   booleanFlag,
+  checkAllowedProfile,
   clearQuotaCooldown,
   getQuotaStatus,
   isAstraModel,
@@ -19,6 +20,7 @@ import {
   recordRunOutcome,
   resolveAuthStrategy,
   resolveExecutionProfile,
+  resolveTaskLaunchLimit,
 } from './policy.mjs';
 import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
 import { estimateOrderUsage } from './usage-estimate.mjs';
@@ -87,6 +89,43 @@ export function readLiveProgress(stateDir, taskId) {
   }
 }
 
+function summarizeCompletedWork(record) {
+  if (!record) return null;
+  const attempts = Array.isArray(record.run_attempts) ? record.run_attempts : [];
+  const last = attempts.length ? attempts[attempts.length - 1] : null;
+  return {
+    status: record.status || null,
+    attempt_count: Number(record.attempt_count || 0),
+    launch_count: Math.max(
+      Number.isInteger(record.launch_count) && record.launch_count >= 0 ? record.launch_count : 0,
+      attempts.length
+    ),
+    run_attempts_count: attempts.length,
+    last_attempt: last
+      ? {
+          id: last.id || null,
+          reason: last.reason || null,
+          status: last.status || null,
+          profile: last.profile || null,
+          model: last.model || null,
+          auth_method: last.auth_method || null,
+          finished_at: last.finished_at || null,
+        }
+      : null,
+    candidate_ref: record.candidate_ref || null,
+    workspace_dir: record.workspace_dir || null,
+    audit_passed: record.audit ? Boolean(record.audit.passed) : null,
+    verify_passed: record.verify ? Boolean(record.verify.passed) : null,
+  };
+}
+
+function launchBudgetNextAction(taskId, launchLimit) {
+  if (launchLimit.policy_limit !== null && launchLimit.limit >= launchLimit.policy_limit) {
+    return `Inspect completed work via 'status ${taskId}', start a new task_id, or raise quota.max_launches_per_task in config/runtime.json.`;
+  }
+  return `Inspect completed work via 'status ${taskId}', start a new task_id, or pass a higher max_launches on rework.`;
+}
+
 function cancelPath(stateDir, token) {
   validateTaskId(token);
   return path.join(stateDir, 'locks', token + '.cancel');
@@ -150,6 +189,48 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
 
     const policy = normalizeRuntimePolicy(runtime);
     const resolvedProfile = resolveExecutionProfile({ runtime, order });
+    const profileCheck = checkAllowedProfile({ policy, resolvedProfile });
+    if (!profileCheck.allowed) {
+      statusToSet = 'profile_not_allowed';
+      return {
+        idempotent: false,
+        busy: false,
+        profile_not_allowed: true,
+        stop_reason: profileCheck.reason,
+        allowed_profiles: profileCheck.allowed_profiles,
+        requested: {
+          profile: resolvedProfile.profile,
+          model: resolvedProfile.model,
+          reasoning_effort: resolvedProfile.reasoning_effort,
+        },
+        next_action: `Select one of the allowed profiles (${profileCheck.allowed_profiles.join(', ')}) or update quota.allowed_profiles in config/runtime.json.`,
+      };
+    }
+
+    const launchLimit = resolveTaskLaunchLimit({ policy, order, existing });
+    const storedLaunchCount = Number.isInteger(existing?.launch_count) && existing.launch_count >= 0 ? existing.launch_count : 0;
+    const usedLaunches = Math.max(
+      storedLaunchCount,
+      Array.isArray(existing?.run_attempts) ? existing.run_attempts.length : 0
+    );
+    if (launchLimit.limit !== null && usedLaunches >= launchLimit.limit) {
+      statusToSet = 'launch_budget_exceeded';
+      return {
+        idempotent: false,
+        busy: false,
+        launch_budget_exceeded: true,
+        stop_reason: `Task '${order.task_id}' reached launch limit (${usedLaunches}/${launchLimit.limit})`,
+        launch_budget: {
+          used: usedLaunches,
+          limit: launchLimit.limit,
+          remaining: 0,
+        },
+        completed_work: summarizeCompletedWork(existing),
+        next_action: launchBudgetNextAction(order.task_id, launchLimit),
+        record: existing || null,
+      };
+    }
+
     if (policy.quota.require_elevated_approval && resolvedProfile.elevated && !order.approve_elevated) {
       statusToSet = 'elevated_approval_required';
       return {
@@ -251,6 +332,9 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       retry_count: retryCount,
       max_code_retries: maxCodeRetries,
       attempt_count: attemptNum,
+      launch_count: usedLaunches,
+      max_launches: launchLimit.limit,
+      requested_max_launches: launchLimit.requested_limit,
       run_attempts: existing?.run_attempts ?? [],
       session_id: order.session_id || existing?.session_id || null,
       candidate_ref: null,
@@ -294,6 +378,12 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
 
     let updatedQuota = quotaStatus;
     const runAttempt = async (reason, attemptOrder, prevRecord) => {
+      if (!Number.isFinite(resolvedProfile.timeout_sec) || resolvedProfile.timeout_sec <= 0 || resolvedProfile.timeout_sec > 3600) {
+        throw new Error(`Invalid timeout_sec '${resolvedProfile.timeout_sec}': must be between 1 and 3600`);
+      }
+      if (launchLimit.limit !== null && baseRecord.launch_count >= launchLimit.limit) {
+        throw new Error(`Task '${order.task_id}' exhausted launch limit (${baseRecord.launch_count}/${launchLimit.limit})`);
+      }
       const attempt = {
         id: `${attemptNum}.${reason === 'api_fallback' ? 2 : 1}`,
         reason,
@@ -308,6 +398,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         usage: null,
         usage_source: null,
       };
+      baseRecord.launch_count += 1;
       baseRecord.run_attempts.push(attempt);
       writeTaskRecord(stateDir, baseRecord);
       let result;
@@ -372,33 +463,39 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
 
     const apiKeyEnvVar = policy.auth.api_key_env_var;
     const apiKeyPresent = typeof process.env[apiKeyEnvVar] === 'string' && process.env[apiKeyEnvVar].trim().length > 0;
-    const workspaceCleanForFallback = order.mode === 'review' || getGitStatusEntries(runtime.git_exe, workspaceDir, stateDir).length === 0;
+    let fallbackBlockedByLaunchBudget = false;
 
     if (
       auth.method === 'chatgpt' &&
       runRes.status === 'rate_limited' &&
       order.auth_mode !== 'chatgpt' &&
       policy.auth.allow_api_key_fallback === true &&
-      apiKeyPresent &&
-      workspaceCleanForFallback
+      apiKeyPresent
     ) {
-      const fallbackAuth = resolveAuthStrategy({
-        runtime,
-        order: { ...order, auth_mode: 'api_key' },
-        quotaStatus: updatedQuota,
-      });
-      auth = fallbackAuth;
-      baseRecord = {
-        ...baseRecord,
-        auth_method: fallbackAuth.method,
-        auth_fallback_used: true,
-        session_id: null,
-      };
-      writeTaskRecord(stateDir, baseRecord);
+      if (launchLimit.limit !== null && baseRecord.launch_count >= launchLimit.limit) {
+        fallbackBlockedByLaunchBudget = true;
+      } else {
+        const workspaceCleanForFallback = order.mode === 'review' || getGitStatusEntries(runtime.git_exe, workspaceDir, stateDir).length === 0;
+        if (workspaceCleanForFallback) {
+          const fallbackAuth = resolveAuthStrategy({
+            runtime,
+            order: { ...order, auth_mode: 'api_key' },
+            quotaStatus: updatedQuota,
+          });
+          auth = fallbackAuth;
+          baseRecord = {
+            ...baseRecord,
+            auth_method: fallbackAuth.method,
+            auth_fallback_used: true,
+            session_id: null,
+          };
+          writeTaskRecord(stateDir, baseRecord);
 
-      runRes = await runAttempt('api_fallback', { ...effectiveOrder, session_id: null }, null);
-      if (baseRecord.status === 'cancelled' || baseRecord.status === 'unknown_needs_reconcile') {
-        return { busy: false, idempotent: false, record: baseRecord };
+          runRes = await runAttempt('api_fallback', { ...effectiveOrder, session_id: null }, null);
+          if (baseRecord.status === 'cancelled' || baseRecord.status === 'unknown_needs_reconcile') {
+            return { busy: false, idempotent: false, record: baseRecord };
+          }
+        }
       }
     }
 
@@ -455,6 +552,22 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       },
     };
     writeTaskRecord(stateDir, finalRecord);
+    if (fallbackBlockedByLaunchBudget) {
+      return {
+        idempotent: false,
+        busy: false,
+        launch_budget_exceeded: true,
+        stop_reason: `Task '${order.task_id}' hit rate_limited and cannot launch api_fallback because launch limit (${baseRecord.launch_count}/${launchLimit.limit}) was reached`,
+        launch_budget: {
+          used: baseRecord.launch_count,
+          limit: launchLimit.limit,
+          remaining: 0,
+        },
+        completed_work: summarizeCompletedWork(finalRecord),
+        next_action: launchBudgetNextAction(order.task_id, launchLimit),
+        record: finalRecord,
+      };
+    }
     return { idempotent: false, busy: false, record: finalRecord };
   } catch (err) {
     if (baseRecord && statusToSet !== 'unknown_needs_reconcile') {
@@ -687,6 +800,8 @@ export function executeListModels({ includeHidden = false, bundledOnly = false }
     blocked_reasoning_efforts: Array.from(BLOCKED_EFFORTS),
     require_elevated_approval: policy.quota.require_elevated_approval,
     max_deep_runs_24h: policy.quota.max_deep_runs_24h,
+    max_launches_per_task: policy.quota.max_launches_per_task,
+    allowed_profiles: policy.quota.allowed_profiles,
     elevated_tiers: [
       "reasoning_effort='xhigh' (any model, e.g. gpt-6.2-sol or gpt-6.2-astra)",
       "reasoning_effort='max' (any model)",
@@ -704,6 +819,8 @@ export function executeQuotaStatus({ reset = false } = {}, { runtime }) {
     limits: {
       max_deep_runs_24h: policy.quota.max_deep_runs_24h,
       require_elevated_approval: policy.quota.require_elevated_approval,
+      max_launches_per_task: policy.quota.max_launches_per_task,
+      allowed_profiles: policy.quota.allowed_profiles,
     },
     auth: {
       primary: policy.auth.primary,
@@ -737,6 +854,8 @@ async function main() {
         !res.busy &&
         !res.cooldown_blocked &&
         !res.elevated_approval_required &&
+        !res.launch_budget_exceeded &&
+        !res.profile_not_allowed &&
         ['verified_ready_to_apply', 'applied'].includes(res.record?.status);
       return print(res, ok ? 0 : 1);
     }

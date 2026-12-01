@@ -407,7 +407,9 @@ export function cleanupWorkspaces({
     }
     const projectRoot = projectMap.get(projId);
     try {
-      for (const rec of recs) {
+      for (const cand of recs) {
+        const rec = readTaskRecord(stateDir, cand.task_id);
+        if (!rec || !isCleanupEligible(rec, { includeFailed, targetTaskId: taskId })) continue;
         if (projectRoot && fs.existsSync(projectRoot)) {
           removeWorkspace({ gitExe, projectRoot, workspaceDir: rec.workspace_dir, stateDir });
         } else if (fs.existsSync(rec.workspace_dir)) {

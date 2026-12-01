@@ -619,3 +619,249 @@ test('M8.5: MCP adapter exposes v1.1 schema fields and marks cooldown_blocked as
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('M8.6: max_launches_per_task=1 blocks implicit api_fallback and rework while duplicate submit stays idempotent', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm8-launch-cap-'));
+  const stateDir = path.join(tmp, 'state');
+  const repoDir = path.join(tmp, 'repo');
+  const ordersDir = path.join(tmp, 'orders');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(ordersDir, { recursive: true });
+
+  const prevVar = process.env.TEST_CAP_KEY;
+  process.env.TEST_CAP_KEY = 'sk-cap-dummy-secret';
+
+  try {
+    const head = createGitRepo(repoDir);
+    const mockPath = writePolicyMockCodex(tmp);
+    const countFile = path.join(tmp, 'call-count.txt');
+    const { profiles: _p, quota: _q, ...rtBase } = realRuntime;
+    const runtime = {
+      ...rtBase,
+      codex_exe: realRuntime.node_exe,
+      codex_prefix_args: [mockPath],
+      state_dir: stateDir,
+      auth: {
+        primary: 'chatgpt',
+        allow_api_key_fallback: true,
+        api_key_env_var: 'TEST_CAP_KEY',
+      },
+      quota: {
+        default_cooldown_sec: 900,
+        require_elevated_approval: true,
+        max_deep_runs_24h: 4,
+        max_launches_per_task: 1,
+      },
+      codex_env_extra: { MOCK_CALL_COUNT_FILE: countFile, MOCK_BEHAVIOR: 'chatgpt_429_api_ok' },
+    };
+    const projectsConfig = {
+      projects: [
+        {
+          project_id: 'm8-cap-proj',
+          root_path: repoDir,
+          allowed_modes: ['review'],
+          sandbox_mode: 'read-only',
+          allowed_command_bins: [realRuntime.node_exe],
+          allowed_prompt_roots: [tmp],
+        },
+      ],
+    };
+
+    const orderPath = path.join(ordersDir, 'T-CAP-1.order.json');
+    fs.writeFileSync(
+      orderPath,
+      JSON.stringify({
+        task_id: 'T-CAP-1',
+        project_id: 'm8-cap-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'standard',
+        prompt: 'first run hits 429; api_fallback must be blocked by launch cap=1',
+      }),
+      'utf8'
+    );
+
+    const r1 = await executeRunOrder(orderPath, { runtime, projectsConfig });
+    assert.equal(r1.launch_budget_exceeded, true);
+    assert.equal(r1.record.status, 'rate_limited');
+    assert.equal(r1.record.auth_method, 'chatgpt');
+    assert.equal(r1.record.auth_fallback_used, false);
+    assert.equal(r1.record.launch_count, 1);
+    assert.deepEqual(r1.launch_budget, { used: 1, limit: 1, remaining: 0 });
+    assert.equal(r1.completed_work.status, 'rate_limited');
+    assert.ok(r1.stop_reason.includes('api_fallback'));
+    assert.ok(r1.next_action.includes('status T-CAP-1'));
+    assert.equal(fs.readFileSync(countFile, 'utf8'), '1');
+
+    // Duplicate non-rework submit returns idempotent=true without launching or double-counting
+    const rDup = await executeRunOrder(orderPath, { runtime, projectsConfig });
+    assert.equal(rDup.idempotent, true);
+    assert.equal(rDup.record.launch_count, 1);
+    assert.equal(fs.readFileSync(countFile, 'utf8'), '1');
+
+    // Rework (even with ignore_cooldown and higher order.max_launches) is blocked by policy cap=1
+    fs.writeFileSync(
+      orderPath,
+      JSON.stringify({
+        task_id: 'T-CAP-1',
+        project_id: 'm8-cap-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'standard',
+        rework: true,
+        ignore_cooldown: true,
+        max_launches: 5,
+        prompt: 'rework must not bypass policy cap',
+      }),
+      'utf8'
+    );
+    const rRework = await executeRunOrder(orderPath, { runtime, projectsConfig });
+    assert.equal(rRework.launch_budget_exceeded, true);
+    assert.deepEqual(rRework.launch_budget, { used: 1, limit: 1, remaining: 0 });
+    assert.equal(rRework.completed_work.launch_count, 1);
+    assert.ok(rRework.next_action.includes('quota.max_launches_per_task'));
+    assert.equal(fs.readFileSync(countFile, 'utf8'), '1');
+  } finally {
+    if (prevVar === undefined) delete process.env.TEST_CAP_KEY;
+    else process.env.TEST_CAP_KEY = prevVar;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('M8.7: order max_launches persists across omitted-cap rework and quota.allowed_profiles blocks disallowed profiles and model overrides', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm8-prof-cap-'));
+  const stateDir = path.join(tmp, 'state');
+  const repoDir = path.join(tmp, 'repo');
+  const ordersDir = path.join(tmp, 'orders');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(ordersDir, { recursive: true });
+
+  try {
+    const head = createGitRepo(repoDir);
+    const mockPath = writePolicyMockCodex(tmp);
+    const countFile = path.join(tmp, 'call-count.txt');
+    const { profiles: _p, quota: _q, ...rtBase } = realRuntime;
+    const runtime = {
+      ...rtBase,
+      codex_exe: realRuntime.node_exe,
+      codex_prefix_args: [mockPath],
+      state_dir: stateDir,
+      quota: {
+        default_cooldown_sec: 900,
+        require_elevated_approval: true,
+        max_deep_runs_24h: 4,
+        max_launches_per_task: null,
+        allowed_profiles: ['light', 'standard'],
+      },
+      codex_env_extra: { MOCK_CALL_COUNT_FILE: countFile, MOCK_BEHAVIOR: 'ok' },
+    };
+    const projectsConfig = {
+      projects: [
+        {
+          project_id: 'm8-prof-proj',
+          root_path: repoDir,
+          allowed_modes: ['review'],
+          sandbox_mode: 'read-only',
+          allowed_command_bins: [realRuntime.node_exe],
+          allowed_prompt_roots: [tmp],
+        },
+      ],
+    };
+
+    // 1. Disallowed profile 'deep' blocked before spawn
+    const deepOrder = path.join(ordersDir, 'T-DISALLOWED-DEEP.order.json');
+    fs.writeFileSync(
+      deepOrder,
+      JSON.stringify({
+        task_id: 'T-DISALLOWED-DEEP',
+        project_id: 'm8-prof-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'deep',
+        prompt: 'deep should be blocked',
+      }),
+      'utf8'
+    );
+    const rDeep = await executeRunOrder(deepOrder, { runtime, projectsConfig });
+    assert.equal(rDeep.profile_not_allowed, true);
+    assert.deepEqual(rDeep.allowed_profiles, ['light', 'standard']);
+    assert.equal(fs.existsSync(countFile), false);
+
+    // 2. Capability bypass (profile='light' with model='gpt-6.2-astra') blocked before spawn
+    const bypassOrder = path.join(ordersDir, 'T-DISALLOWED-BYPASS.order.json');
+    fs.writeFileSync(
+      bypassOrder,
+      JSON.stringify({
+        task_id: 'T-DISALLOWED-BYPASS',
+        project_id: 'm8-prof-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'light',
+        model: 'gpt-6.2-astra',
+        prompt: 'astra override should be blocked',
+      }),
+      'utf8'
+    );
+    const rBypass = await executeRunOrder(bypassOrder, { runtime, projectsConfig });
+    assert.equal(rBypass.profile_not_allowed, true);
+    assert.equal(fs.existsSync(countFile), false);
+
+    // 3. Allowed profile 'light' with order max_launches=1 runs once, blocks omitted-cap rework, succeeds with explicit max_launches=2
+    const okOrder = path.join(ordersDir, 'T-ORDER-CAP.order.json');
+    fs.writeFileSync(
+      okOrder,
+      JSON.stringify({
+        task_id: 'T-ORDER-CAP',
+        project_id: 'm8-prof-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'light',
+        max_launches: 1,
+        prompt: 'first allowed run',
+      }),
+      'utf8'
+    );
+    const rOk1 = await executeRunOrder(okOrder, { runtime, projectsConfig });
+    assert.equal(rOk1.record.status, 'verified_ready_to_apply');
+    assert.equal(rOk1.record.launch_count, 1);
+    assert.equal(fs.readFileSync(countFile, 'utf8'), '1');
+
+    fs.writeFileSync(
+      okOrder,
+      JSON.stringify({
+        task_id: 'T-ORDER-CAP',
+        project_id: 'm8-prof-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'light',
+        rework: true,
+        prompt: 'rework without max_launches inherits cap=1',
+      }),
+      'utf8'
+    );
+    const rBlocked = await executeRunOrder(okOrder, { runtime, projectsConfig });
+    assert.equal(rBlocked.launch_budget_exceeded, true);
+    assert.equal(fs.readFileSync(countFile, 'utf8'), '1');
+
+    fs.writeFileSync(
+      okOrder,
+      JSON.stringify({
+        task_id: 'T-ORDER-CAP',
+        project_id: 'm8-prof-proj',
+        mode: 'review',
+        base_commit: head,
+        profile: 'light',
+        rework: true,
+        max_launches: 2,
+        prompt: 'rework with explicit max_launches=2 succeeds',
+      }),
+      'utf8'
+    );
+    const rOk2 = await executeRunOrder(okOrder, { runtime, projectsConfig });
+    assert.equal(rOk2.record.status, 'verified_ready_to_apply');
+    assert.equal(rOk2.record.launch_count, 2);
+    assert.equal(fs.readFileSync(countFile, 'utf8'), '2');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

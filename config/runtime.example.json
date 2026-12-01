@@ -55,7 +55,9 @@
   "quota": {
     "default_cooldown_sec": 900,
     "require_elevated_approval": true,
-    "max_deep_runs_24h": 4
+    "max_deep_runs_24h": 4,
+    "max_launches_per_task": null,
+    "allowed_profiles": null
   },
   "proxy_url": null,
   "state_dir": "<ABSOLUTE_PATH_TO_STATE_DIR>"

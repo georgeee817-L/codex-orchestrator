@@ -65,12 +65,15 @@ export const DEFAULT_QUOTA = Object.freeze({
   default_cooldown_sec: 900,
   require_elevated_approval: true,
   max_deep_runs_24h: 4,
+  max_launches_per_task: null,
+  allowed_profiles: null,
 });
 
 const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]*$/;
 const MIN_COOLDOWN_SEC = 60;
 const MAX_COOLDOWN_SEC = 21600;
 const MAX_DEEP_RUNS_LIMIT = 100;
+const MAX_LAUNCHES_LIMIT = 20;
 const MAX_RECENT_RUNS = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -162,6 +165,42 @@ export function normalizeRuntimePolicy(cfg = {}) {
     );
   }
 
+  let maxLaunchesPerTask = DEFAULT_QUOTA.max_launches_per_task;
+  if (rawQuota.max_launches_per_task !== undefined && rawQuota.max_launches_per_task !== null) {
+    if (typeof rawQuota.max_launches_per_task !== 'number' || !Number.isInteger(rawQuota.max_launches_per_task) ||
+        rawQuota.max_launches_per_task < 1 || rawQuota.max_launches_per_task > MAX_LAUNCHES_LIMIT) {
+      throw new Error(
+        `Invalid quota.max_launches_per_task '${rawQuota.max_launches_per_task}': must be null or an integer between 1 and ${MAX_LAUNCHES_LIMIT}`
+      );
+    }
+    maxLaunchesPerTask = rawQuota.max_launches_per_task;
+  }
+
+  let allowedProfiles = DEFAULT_QUOTA.allowed_profiles;
+  if (rawQuota.allowed_profiles !== undefined && rawQuota.allowed_profiles !== null) {
+    if (!Array.isArray(rawQuota.allowed_profiles) || rawQuota.allowed_profiles.length === 0) {
+      throw new Error('Invalid quota.allowed_profiles: must be null or a non-empty array of profile names');
+    }
+    const dedup = [];
+    const seen = new Set();
+    for (const rawName of rawQuota.allowed_profiles) {
+      if (typeof rawName !== 'string' || !rawName.trim()) {
+        throw new Error(`Invalid quota.allowed_profiles entry '${rawName}': must be a non-empty string`);
+      }
+      const name = rawName.trim();
+      if (!Object.prototype.hasOwnProperty.call(profiles, name)) {
+        throw new Error(
+          `Invalid quota.allowed_profiles entry '${name}': unknown profile (expected one of ${Object.keys(profiles).join(', ')})`
+        );
+      }
+      if (!seen.has(name)) {
+        seen.add(name);
+        dedup.push(name);
+      }
+    }
+    allowedProfiles = dedup;
+  }
+
   return {
     profiles,
     model_aliases: modelAliases,
@@ -174,8 +213,103 @@ export function normalizeRuntimePolicy(cfg = {}) {
       default_cooldown_sec: cooldownSec,
       require_elevated_approval: requireElevatedApproval,
       max_deep_runs_24h: maxDeepRuns24h,
+      max_launches_per_task: maxLaunchesPerTask,
+      allowed_profiles: allowedProfiles,
     },
   };
+}
+
+/**
+ * Resolve effective per-task Codex launch cap and requested order cap.
+ * Policy cap is a hard ceiling that orders cannot exceed.
+ */
+export function resolveTaskLaunchLimit({ policy, order = {}, existing = null }) {
+  let requestedCap = null;
+  if (order.max_launches !== undefined && order.max_launches !== null) {
+    if (typeof order.max_launches !== 'number' || !Number.isInteger(order.max_launches) ||
+        order.max_launches < 1 || order.max_launches > MAX_LAUNCHES_LIMIT) {
+      throw new Error(
+        `Invalid order.max_launches '${order.max_launches}': must be null or an integer between 1 and ${MAX_LAUNCHES_LIMIT}`
+      );
+    }
+    requestedCap = order.max_launches;
+  } else if (Number.isInteger(existing?.requested_max_launches) && existing.requested_max_launches >= 1) {
+    requestedCap = existing.requested_max_launches;
+  } else if (Number.isInteger(existing?.max_launches) && existing.max_launches >= 1) {
+    requestedCap = existing.max_launches;
+  }
+
+  const policyCap = Number.isInteger(policy?.quota?.max_launches_per_task)
+    ? policy.quota.max_launches_per_task
+    : null;
+  let effectiveLimit = null;
+  if (policyCap !== null && requestedCap !== null) {
+    effectiveLimit = Math.min(policyCap, requestedCap);
+  } else if (policyCap !== null) {
+    effectiveLimit = policyCap;
+  } else if (requestedCap !== null) {
+    effectiveLimit = requestedCap;
+  }
+
+  return {
+    limit: effectiveLimit,
+    requested_limit: requestedCap,
+    policy_limit: policyCap,
+  };
+}
+
+const EFFORT_RANK = Object.freeze({
+  minimal: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  xhigh: 4,
+  max: 5,
+});
+
+/**
+ * Enforce quota.allowed_profiles hard boundary against both profile name and effective model/effort overrides.
+ */
+export function checkAllowedProfile({ policy, resolvedProfile }) {
+  const allowed = policy?.quota?.allowed_profiles;
+  if (!Array.isArray(allowed)) {
+    return { allowed: true, reason: null, allowed_profiles: null };
+  }
+  const profileName = resolvedProfile?.profile || null;
+  if (!profileName || !allowed.includes(profileName)) {
+    return {
+      allowed: false,
+      reason: profileName
+        ? `Profile '${profileName}' is not permitted by quota.allowed_profiles (${allowed.join(', ')})`
+        : `An explicit profile in quota.allowed_profiles (${allowed.join(', ')}) is required`,
+      allowed_profiles: allowed,
+    };
+  }
+  const allowedModels = new Set();
+  let maxAllowedEffortRank = -1;
+  for (const name of allowed) {
+    const p = policy.profiles?.[name];
+    if (!p) continue;
+    if (p.model) allowedModels.add(p.model);
+    const rank = EFFORT_RANK[p.reasoning_effort] ?? -1;
+    if (rank > maxAllowedEffortRank) maxAllowedEffortRank = rank;
+  }
+  if (allowedModels.size > 0 && resolvedProfile?.model && !allowedModels.has(resolvedProfile.model)) {
+    return {
+      allowed: false,
+      reason: `Model '${resolvedProfile.model}' is not permitted by quota.allowed_profiles (${allowed.join(', ')})`,
+      allowed_profiles: allowed,
+    };
+  }
+  const effRank = EFFORT_RANK[resolvedProfile?.reasoning_effort] ?? -1;
+  if (maxAllowedEffortRank >= 0 && effRank > maxAllowedEffortRank) {
+    return {
+      allowed: false,
+      reason: `Reasoning effort '${resolvedProfile.reasoning_effort}' exceeds quota.allowed_profiles (${allowed.join(', ')})`,
+      allowed_profiles: allowed,
+    };
+  }
+  return { allowed: true, reason: null, allowed_profiles: allowed };
 }
 
 /**

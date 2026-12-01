@@ -73,6 +73,7 @@ const TOOLS = [
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (xhigh and max on any model) require local CLI approval.' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 300, max 3600).' },
+        max_launches: { type: 'integer', minimum: 1, maximum: 20, description: 'Optional per-task Codex launch cap shared across initial run, rework, and API fallback (cannot exceed runtime quota.max_launches_per_task).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
       },
@@ -121,6 +122,7 @@ const TOOLS = [
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (xhigh and max on any model) require local CLI approval.' },
         timeout_sec: { type: 'number', description: 'Execution budget in seconds (default 900, max 3600).' },
+        max_launches: { type: 'integer', minimum: 1, maximum: 20, description: 'Optional per-task Codex launch cap shared across initial run, rework, and API fallback (cannot exceed runtime quota.max_launches_per_task).' },
         auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'], description: 'Auth routing mode (default auto uses ChatGPT Plus; api_key requires explicit opt-in in runtime.json).' },
         ignore_cooldown: { type: 'boolean', description: 'Set true to bypass active ChatGPT rate-limit cooldown and probe early.' },
       },
@@ -298,6 +300,7 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
       reasoning_effort: args.reasoning_effort || null,
       reasoning_summary: args.reasoning_summary || null,
       timeout_sec: args.timeout_sec ?? null,
+      max_launches: args.max_launches !== undefined ? args.max_launches : null,
       auth_mode: args.auth_mode || 'auto',
       ignore_cooldown: booleanFlag(args.ignore_cooldown, 'ignore_cooldown'),
       max_code_retries: Number.isInteger(args.max_code_retries) ? args.max_code_retries : 2,
@@ -431,6 +434,8 @@ function startMcpServer(configOpts) {
           Boolean(result?.busy) ||
           Boolean(result?.cooldown_blocked) ||
           Boolean(result?.elevated_approval_required) ||
+          Boolean(result?.launch_budget_exceeded) ||
+          Boolean(result?.profile_not_allowed) ||
           (result?.record && ['failed', 'timed_out', 'auth_required', 'rate_limited', 'model_unsupported', 'verify_failed', 'unknown_needs_reconcile'].includes(result.record.status)) ||
           (result?.confirm && !result.confirm.confirmed) ||
           result?.health === 'fail';

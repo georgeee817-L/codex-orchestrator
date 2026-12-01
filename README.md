@@ -1,12 +1,10 @@
 # Codex Orchestrator (for Google Antigravity + ChatGPT Plus)
 
-Zero-dependency Node.js orchestrator, independent verifier, and **Google Antigravity Plugin** that lets Antigravity orchestrate **OpenAI Codex CLI** (using your existing ChatGPT Plus subscription, **no extra API key required**).
+Zero-dependency Node.js orchestrator, independent verifier, and **Google Antigravity Plugin** that lets Antigravity safely orchestrate **OpenAI Codex CLI** (using your existing ChatGPT Plus subscription, **no extra API key required**).
 
 Instead of blindly trusting model self-reports or granting unrestricted disk access, every delegation runs through an isolated `git worktree`, an independent filesystem-vs-baseline audit, snapshot verification, transactional allowlist patching, and a real cross-module integration gate.
 
 ---
-
-See the [release history](CHANGELOG.md) and the [Windows pilot results](PILOT_REPORT.md).
 
 ## Architecture
 
@@ -35,10 +33,10 @@ When Codex CLI runs on a machine that also has the Codex Desktop App installed, 
 
 ---
 
-## Quick Start on Windows
+## Quick Start (3 Steps on Any Machine)
 
 ```bash
-git clone <repository-url> codex-orchestrator
+git clone <your-repo-url> codex-orchestrator
 cd codex-orchestrator
 
 # 1. Auto-detect node/git/codex, generate local config/*.json, and install the Antigravity Plugin
@@ -67,7 +65,8 @@ npm test
   node src/cli.mjs quota
   node src/cli.mjs quota --reset
   ```
-- **Tier 3 API Key Fallback Switch (Opt-In, Disabled by Default)**: `config/runtime.example.json` defaults to `auth: { primary: "chatgpt", allow_api_key_fallback: false, api_key_env_var: "OPENAI_API_KEY" }` so the API fallback requires explicit configuration. Maintainers or CI users who want automatic API fallback can set `allow_api_key_fallback: true` and export `OPENAI_API_KEY`.
+- **Per-Task Launch Cap & Allowed Profiles (`quota.max_launches_per_task`, `quota.allowed_profiles`, `order.max_launches`)**: Optional hard boundaries in `config/runtime.json` (both default to `null` for backward compatibility). When `max_launches_per_task` or `order.max_launches` is set (e.g. `1`), initial runs, reworks, and API fallbacks share one atomically persisted launch counter per task, while duplicate non-rework submissions stay idempotent without double-counting. When `allowed_profiles` is set (e.g. `["light", "standard"]`), disallowed profiles and out-of-band model/effort overrides are rejected before spawning Codex.
+- **Tier 3 API Key Fallback Switch (Opt-In, Disabled by Default)**: `config/runtime.example.json` defaults to `auth: { primary: "chatgpt", allow_api_key_fallback: false, api_key_env_var: "OPENAI_API_KEY" }` so ChatGPT Plus users never incur unexpected API billing. Maintainers or CI users who want automatic API fallback can set `allow_api_key_fallback: true` and export `OPENAI_API_KEY`.
 
 ---
 
