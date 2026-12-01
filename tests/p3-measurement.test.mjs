@@ -9,8 +9,11 @@ import {
   runSnapshotBenchmark,
   summarizeComparisonTrials,
 } from '../scripts/compare-workflows.mjs';
+import { executeUsageEstimate } from '../src/cli.mjs';
 import { loadRuntimeConfig } from '../src/config.mjs';
 import { runIntegrationGate } from '../src/integration-gate.mjs';
+import { releaseDeepRunSlot, reserveDeepRunSlot } from '../src/policy.mjs';
+import { buildCompactResult } from '../src/summary.mjs';
 import { runVerifyCommands } from '../src/verifier-applier.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
@@ -289,4 +292,104 @@ test('P3.2: comparison harness balances AB/BA schedule, pairs strictly, preserve
   assert.equal(bench.isolation_verified, true);
   assert.equal(bench.snapshot_metrics.workspace_files, 20);
   assert.equal(bench.snapshot_metrics.shared_files, 20);
+});
+
+test('P3.3: v1.3.0 release-audit fixes (atomic deep slot, compact secret redaction, verify_runs detail_ref, implement-only milestone estimate)', async () => {
+  const { tmp, repoDir } = makeTempRepo();
+  try {
+    const stateDir = path.join(tmp, 'state');
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    // 1. Atomic cross-project deep-run slot reservation prevents exceeding cap=1
+    const r1 = reserveDeepRunSlot(stateDir, {
+      maxDeepRuns24h: 1,
+      approveElevated: false,
+      reservationId: 'res-proj-a',
+      taskId: 'task-a',
+      profile: 'deep',
+      model: 'gpt-6.2-astra',
+      reasoningEffort: 'high',
+    });
+    assert.equal(r1.allowed, true);
+    const r2 = reserveDeepRunSlot(stateDir, {
+      maxDeepRuns24h: 1,
+      approveElevated: false,
+      reservationId: 'res-proj-b',
+      taskId: 'task-b',
+      profile: 'deep',
+      model: 'gpt-6.2-astra',
+      reasoningEffort: 'high',
+    });
+    assert.equal(r2.allowed, false);
+    assert.equal(r2.quota.totals_24h.deep_runs, 1);
+    releaseDeepRunSlot(stateDir, 'res-proj-a');
+    const r3 = reserveDeepRunSlot(stateDir, {
+      maxDeepRuns24h: 1,
+      approveElevated: false,
+      reservationId: 'res-proj-b-retry',
+      taskId: 'task-b',
+      profile: 'deep',
+      model: 'gpt-6.2-astra',
+      reasoningEffort: 'high',
+    });
+    assert.equal(r3.allowed, true);
+    releaseDeepRunSlot(stateDir, 'res-proj-b-retry');
+
+    // 2. Compact review redacts quoted Bearer & sk- credentials even without active API key
+    const compactReview = buildCompactResult({
+      record: {
+        task_id: 'rev-secret',
+        project_id: 'p1',
+        mode: 'review',
+        status: 'verified_ready_to_apply',
+        final_text: 'Found leaked header Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456 and sk-proj1234567890abcdef',
+        run_attempts: [{ id: '1.1', detail_ref: '1.1', finished_at: '2026-12-01T10:00:00.000Z' }],
+      },
+    });
+    assert.ok(!compactReview.review_excerpt.includes('eyJhbGciOiJIUzI1NiJ9'));
+    assert.ok(!compactReview.review_excerpt.includes('sk-proj1234567890abcdef'));
+    assert.ok(compactReview.review_excerpt.includes('[REDACTED]'));
+
+    // 3. Compact status points detail_ref to newer standalone verify run (v1) instead of older 1.1
+    const compactAfterVerify = buildCompactResult({
+      record: {
+        task_id: 'impl-verify',
+        project_id: 'p1',
+        mode: 'implement',
+        status: 'verified_ready_to_apply',
+        candidate_ref: 'abc',
+        audit: { passed: true, changes: [] },
+        verify: { passed: true, results: [] },
+        run_attempts: [{ id: '1.1', detail_ref: '1.1', finished_at: '2026-12-01T10:00:00.000Z' }],
+        verify_runs: [{ id: 'v1', detail_ref: 'v1', finished_at: '2026-12-01T10:05:00.000Z' }],
+      },
+    });
+    assert.equal(compactAfterVerify.detail_ref.attempt_id, 'v1');
+    assert.equal(compactAfterVerify.detail_ref.persisted, true);
+
+    // 4. Implement-only project can estimate milestones without requiring 'review' mode permission
+    const projectsConfig = {
+      projects: [
+        {
+          project_id: 'impl-only',
+          root_path: repoDir,
+          allowed_modes: ['implement'],
+          sandbox_mode: 'workspace-write',
+          allowed_command_bins: [realRuntime.node_exe],
+          shared_readonly_dirs: [],
+        },
+      ],
+    };
+    const est = await executeUsageEstimate(
+      {
+        project_id: 'impl-only',
+        milestones: [{ name: 'M1', mode: 'implement', profile: 'standard' }],
+      },
+      { runtime: { ...realRuntime, state_dir: stateDir }, projectsConfig }
+    );
+    assert.equal(est.project_id, 'impl-only');
+    assert.equal(est.milestones.length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

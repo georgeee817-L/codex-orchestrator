@@ -36,23 +36,23 @@ Before dispatching any `codex_review` or `codex_implement` call, Antigravity MUS
   - **3-Criterion Positive Whitelist (must satisfy at least ONE to justify `profile: "deep"` = `gpt-6.2-astra/high`)**:
     1. **High-blast-radius Stage 2 blind review**: Security/auth/permission/sandbox boundaries, process/lock concurrency, atomic rollback/persistence invariants, or destructive production operations/migrations.
     2. **Focused security / race-condition / data-corruption red-team audit**.
-    3. **Complex root-cause bug or kernel-level invariant implementation** ONLY after `standard` (`gpt-6.2-sol/high` for implement or `gpt-6.2-astra/medium` for review) failed to isolate/solve it, or where automated tests cannot cover subtle concurrency/rollback invariants.
-  - **Explicit Prohibition List (NEVER use `deep` / `astra/high` for)**:
+    3. **Complex root-cause bug or kernel-level invariant implementation** ONLY after `standard` (`gpt-6.2-sol/xhigh` for implement or `gpt-6.2-astra/medium` for review) failed to isolate/solve it, or where automated tests cannot cover subtle concurrency/rollback invariants.
+  - **Explicit Prohibition List (NEVER use `deep` for)**:
     - CRUD, UI, glue code, config files, scripts, documentation, or unit tests.
-    - Routine Stage 4 module implementations whose Stage 3 interface contracts are already locked (use `standard` = `sol/high` or `light` = `sol/medium`).
+    - Routine Stage 4 module implementations whose Stage 3 interface contracts are already locked (use `standard` = `sol/xhigh` or `light` = `sol/high`).
     - Normal `rework` fixes (`light` for single-point, `standard` for multi-point).
     - Small/medium feature Stage 2 design reviews (use `standard` = `astra/medium`).
     - Routine Stage 5 combined-diff reviews (use `standard` = `astra/medium`, or pass `model: "sol"` if the diff exceeds Astra's 272k context).
   - **Budget & Mandatory Justification**:
     - Soft cap **<= 1–2 `deep` calls per feature/milestone**. Never run consecutive `deep` calls across multiple Stage 4 modules without explicit user approval.
-    - Before dispatching `profile: "deep"` (or any `astra` model), explicitly state **which whitelist criterion (1 / 2 / 3)** is satisfied and **why `standard` (`gpt-6.2-sol/high`) cannot handle it**; if no concrete security/concurrency/invariant reason exists, immediately downgrade to `standard`.
+    - Before dispatching `profile: "deep"` (or any `astra` run at `high`+ / `implement` mode), explicitly state **which whitelist criterion (1 / 2 / 3)** is satisfied and **why `standard` (`sol/xhigh` for implement or `astra/medium` for review) cannot handle it**; if no concrete security/concurrency/invariant reason exists, immediately downgrade to `standard`.
     - When the code-enforced 24h `deep`/Astra budget (`quota.max_deep_runs_24h`, default 4) is reached (`deep_budget_exceeded: true`), downgrade to `standard`/`light` or request explicit user approval before using a locally approved CLI order.
 - **Autonomous ceiling vs. L4 escalation request (向用户提出更高推理等级申请)**:
-  - Without asking, never dispatch above `high` (`light` = `sol/medium`, `standard` = `sol/high`, `deep` = `astra/high`). Both `xhigh` and `max` on any model (as well as extra `deep` runs beyond `max_deep_runs_24h`) belong to L4. Do not request L4 on routine modules.
-  - When you assess that `standard` (`sol/high`) or `deep` (`astra/high`) is likely insufficient (e.g., complex 500k-context cross-file contract analysis, subtle multi-module security/concurrency/rollback invariants, or a non-obvious root cause after a failed `standard`/`deep` pass), **proactively pause and submit a concise escalation request to the user before calling Codex**:
-    1. **申请等级 (Target Tier)**: Requested `model` + `reasoning_effort` in progressive cost order — prefer `gpt-6.2-sol` + `xhigh` first when deeper reasoning on Sol suffices, `gpt-6.2-astra` + `xhigh` for frontier multi-module invariants, and reserve `max` for extreme cases.
-    2. **申请理由 (Technical Reason)**: 1–2 concrete reasons why `standard` (`sol/high`) or `deep` (`astra/high`) may fall short on this task.
-    3. **额度提示与备选 (Quota & Fallback)**: Note the higher ChatGPT Plus quota draw, and state that if declined, you will proceed with `profile: "deep"` (`gpt-6.2-astra` / `high`) or `"standard"` (`gpt-6.2-sol` / `high`).
+  - Without asking, stay within the autonomous profiles (`review`: `astra/medium` or `astra/high`; `implement`: `sol/high`, `sol/xhigh`, or `astra/medium` under `deep`). **`astra/xhigh`**, **`max`** on any model, and extra `deep` runs beyond `max_deep_runs_24h` belong to L4 and require explicit user approval. Do not request L4 on routine modules.
+  - When you assess that `standard` or `deep` is likely insufficient (e.g., subtle multi-module security/concurrency/rollback invariants or a stubborn root cause after a failed `standard`/`deep` pass), **proactively pause and submit a concise escalation request to the user before calling Codex**:
+    1. **申请等级 (Target Tier)**: Requested `model` + `reasoning_effort` in progressive cost order — `gpt-6.2-astra` + `xhigh` for frontier multi-module invariants, reserving `max` for extreme cases.
+    2. **申请理由 (Technical Reason)**: 1–2 concrete reasons why `standard` (`sol/xhigh` / `astra/medium`) or `deep` (`astra/high` / `astra/medium`) may fall short on this task.
+    3. **额度提示与备选 (Quota & Fallback)**: Note the higher ChatGPT Plus quota draw, and state that if declined, you will proceed with `profile: "deep"` or `"standard"`.
   - Use a locally approved CLI order with `--approve-elevated` for elevated work.
 - **Dynamic model selection & aliases**: Any valid Codex CLI model slug returned by `codex_list_models` (or configured alias such as `sol` -> `gpt-6.2-sol`, `astra` -> `gpt-6.2-astra`, `terra` -> `gpt-6.1-terra`, `luna` -> `gpt-6-luna`) can be passed explicitly via `model` to override a profile default.
 - **Effort cap**: `reasoning_effort` supports `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. `ultra` is hard-blocked by orchestrator policy to prevent automatic subagent delegation and unexpected quota burn.

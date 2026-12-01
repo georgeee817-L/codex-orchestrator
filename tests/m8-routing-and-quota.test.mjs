@@ -532,7 +532,7 @@ test('M8.5: MCP adapter exposes v1.1 schema fields and marks cooldown_blocked as
       });
 
     const initRes = await rpc(1, 'initialize', { protocolVersion: '2024-11-05', capabilities: {} });
-    assert.equal(initRes.result.serverInfo.version, '1.2.5-rc.1');
+    assert.equal(initRes.result.serverInfo.version, '1.3.0');
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
 
     const listRes = await rpc(2, 'tools/list', {});

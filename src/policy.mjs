@@ -559,6 +559,53 @@ export function parseRetryAfterSec(errorText, defaultSec = DEFAULT_QUOTA.default
   return clampCooldownSec(totalSec, safeDefault);
 }
 
+function quotaLockPath(stateDir) {
+  return path.join(stateDir, 'quota_state.lock');
+}
+
+function withQuotaLock(stateDir, fn) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  const lp = quotaLockPath(stateDir);
+  let fd = null;
+  const maxAttempts = 40;
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      fd = fs.openSync(lp, 'wx');
+      break;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        const st = fs.statSync(lp);
+        if (Date.now() - st.mtimeMs > 30_000) {
+          fs.unlinkSync(lp);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      const until = Date.now() + 10;
+      while (Date.now() < until) { /* brief spin */ }
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+      try { fs.unlinkSync(lp); } catch { /* ignore */ }
+    }
+  }
+}
+
+function pruneActiveReservations(list, nowMs = Date.now()) {
+  if (!Array.isArray(list)) return [];
+  const cutoff = nowMs - 30 * 60 * 1000;
+  return list.filter((r) => {
+    const t = Date.parse(r?.at);
+    return r && typeof r.id === 'string' && Number.isFinite(t) && t >= cutoff;
+  });
+}
+
 function emptyQuotaState() {
   return {
     version: 1,
@@ -567,6 +614,7 @@ function emptyQuotaState() {
     last_rate_limit_task_id: null,
     last_rate_limit_reason: null,
     consecutive_rate_limits: 0,
+    active_deep_reservations: [],
     recent_runs: [],
   };
 }
@@ -586,6 +634,7 @@ export function readQuotaState(stateDir) {
       consecutive_rate_limits: Number.isFinite(Number(parsed.consecutive_rate_limits))
         ? Number(parsed.consecutive_rate_limits)
         : 0,
+      active_deep_reservations: pruneActiveReservations(parsed.active_deep_reservations),
       recent_runs: Array.isArray(parsed.recent_runs) ? parsed.recent_runs.slice(-MAX_RECENT_RUNS) : [],
     };
   } catch {
@@ -649,6 +698,9 @@ function computeQuotaStatusFromState(state, nowMs = Date.now()) {
     }
   }
 
+  const activeReservations = pruneActiveReservations(state.active_deep_reservations, nowMs);
+  totals24h.deep_runs += activeReservations.length;
+
   return {
     cache_stats_24h: {
       comparable_input_tokens: comparableInputTokens,
@@ -672,54 +724,104 @@ export function getQuotaStatus(stateDir, nowMs = Date.now()) {
 }
 
 /**
+ * Atomically check and reserve a 24h deep-run slot across all projects.
+ */
+export function reserveDeepRunSlot(
+  stateDir,
+  { maxDeepRuns24h = 0, approveElevated = false, reservationId, taskId = null, profile = null, model = null, reasoningEffort = null },
+  nowMs = Date.now()
+) {
+  return withQuotaLock(stateDir, () => {
+    const state = readQuotaState(stateDir);
+    state.active_deep_reservations = pruneActiveReservations(state.active_deep_reservations, nowMs);
+    const status = computeQuotaStatusFromState(state, nowMs);
+    if (maxDeepRuns24h > 0 && !approveElevated && status.totals_24h.deep_runs >= maxDeepRuns24h) {
+      return { allowed: false, quota: status };
+    }
+    state.active_deep_reservations.push({
+      id: reservationId,
+      task_id: taskId,
+      at: new Date(nowMs).toISOString(),
+      profile,
+      model,
+      reasoning_effort: reasoningEffort,
+    });
+    atomicWriteJson(quotaStatePath(stateDir), state);
+    return { allowed: true, quota: computeQuotaStatusFromState(state, nowMs) };
+  });
+}
+
+export function releaseDeepRunSlot(stateDir, reservationId, nowMs = Date.now()) {
+  if (!reservationId) return;
+  withQuotaLock(stateDir, () => {
+    const state = readQuotaState(stateDir);
+    const before = state.active_deep_reservations.length;
+    state.active_deep_reservations = pruneActiveReservations(state.active_deep_reservations, nowMs).filter(
+      (r) => r.id !== reservationId
+    );
+    if (state.active_deep_reservations.length !== before) {
+      atomicWriteJson(quotaStatePath(stateDir), state);
+    }
+  });
+}
+
+/**
  * Record task execution outcome and update ChatGPT cooldown circuit breaker state.
  */
 export function recordRunOutcome(stateDir, entry, runtime = null, nowMs = Date.now()) {
-  const state = readQuotaState(stateDir);
-  const policy = normalizeRuntimePolicy(runtime || {});
-  const atIso = new Date(nowMs).toISOString();
+  return withQuotaLock(stateDir, () => {
+    const state = readQuotaState(stateDir);
+    const policy = normalizeRuntimePolicy(runtime || {});
+    const atIso = new Date(nowMs).toISOString();
 
-  state.recent_runs.push({
-    task_id: entry.task_id || null,
-    at: atIso,
-    mode: entry.mode || null,
-    profile: entry.profile || null,
-    model: entry.model || null,
-    reasoning_effort: entry.reasoning_effort || null,
-    auth_method: entry.auth_method || 'chatgpt',
-    status: entry.status || 'unknown',
-    duration_ms: Number.isFinite(Number(entry.duration_ms)) ? Number(entry.duration_ms) : null,
-    usage: entry.usage || null,
-  });
-  if (state.recent_runs.length > MAX_RECENT_RUNS) {
-    state.recent_runs = state.recent_runs.slice(-MAX_RECENT_RUNS);
-  }
+    state.active_deep_reservations = pruneActiveReservations(state.active_deep_reservations, nowMs).filter(
+      (r) => !entry.reservation_id || r.id !== entry.reservation_id
+    );
 
-  if (entry.auth_method === 'chatgpt') {
-    if (entry.status === 'rate_limited') {
-      const cooldownSec = parseRetryAfterSec(
-        entry.error_summary || '',
-        policy.quota.default_cooldown_sec
-      );
-      state.consecutive_rate_limits = Number(state.consecutive_rate_limits || 0) + 1;
-      state.last_rate_limit_at = atIso;
-      state.last_rate_limit_task_id = entry.task_id || null;
-      state.last_rate_limit_reason = String(entry.error_summary || 'rate_limited').slice(0, 300);
-      state.chatgpt_cooldown_until = new Date(nowMs + cooldownSec * 1000).toISOString();
-    } else if (entry.status === 'succeeded_pending_verify' || entry.status === 'verified_ready_to_apply') {
-      state.chatgpt_cooldown_until = null;
-      state.consecutive_rate_limits = 0;
+    state.recent_runs.push({
+      task_id: entry.task_id || null,
+      at: atIso,
+      mode: entry.mode || null,
+      profile: entry.profile || null,
+      model: entry.model || null,
+      reasoning_effort: entry.reasoning_effort || null,
+      auth_method: entry.auth_method || 'chatgpt',
+      status: entry.status || 'unknown',
+      duration_ms: Number.isFinite(Number(entry.duration_ms)) ? Number(entry.duration_ms) : null,
+      usage: entry.usage || null,
+    });
+    if (state.recent_runs.length > MAX_RECENT_RUNS) {
+      state.recent_runs = state.recent_runs.slice(-MAX_RECENT_RUNS);
     }
-  }
 
-  atomicWriteJson(quotaStatePath(stateDir), state);
-  return computeQuotaStatusFromState(state, nowMs);
+    if (entry.auth_method === 'chatgpt') {
+      if (entry.status === 'rate_limited') {
+        const cooldownSec = parseRetryAfterSec(
+          entry.error_summary || '',
+          policy.quota.default_cooldown_sec
+        );
+        state.consecutive_rate_limits = Number(state.consecutive_rate_limits || 0) + 1;
+        state.last_rate_limit_at = atIso;
+        state.last_rate_limit_task_id = entry.task_id || null;
+        state.last_rate_limit_reason = String(entry.error_summary || 'rate_limited').slice(0, 300);
+        state.chatgpt_cooldown_until = new Date(nowMs + cooldownSec * 1000).toISOString();
+      } else if (entry.status === 'succeeded_pending_verify' || entry.status === 'verified_ready_to_apply') {
+        state.chatgpt_cooldown_until = null;
+        state.consecutive_rate_limits = 0;
+      }
+    }
+
+    atomicWriteJson(quotaStatePath(stateDir), state);
+    return computeQuotaStatusFromState(state, nowMs);
+  });
 }
 
 export function clearQuotaCooldown(stateDir, nowMs = Date.now()) {
-  const state = readQuotaState(stateDir);
-  state.chatgpt_cooldown_until = null;
-  state.consecutive_rate_limits = 0;
-  atomicWriteJson(quotaStatePath(stateDir), state);
-  return computeQuotaStatusFromState(state, nowMs);
+  return withQuotaLock(stateDir, () => {
+    const state = readQuotaState(stateDir);
+    state.chatgpt_cooldown_until = null;
+    state.consecutive_rate_limits = 0;
+    atomicWriteJson(quotaStatePath(stateDir), state);
+    return computeQuotaStatusFromState(state, nowMs);
+  });
 }

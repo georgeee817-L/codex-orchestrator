@@ -147,8 +147,17 @@ function summarizeVerify(verify) {
 
 function latestAttemptIdFromRecord(rec) {
   const attempts = Array.isArray(rec?.run_attempts) ? rec.run_attempts : [];
-  const last = attempts.length ? attempts[attempts.length - 1] : null;
-  return last?.detail_ref || last?.id || null;
+  const lastAttempt = attempts.length ? attempts[attempts.length - 1] : null;
+  const verifyRuns = Array.isArray(rec?.verify_runs) ? rec.verify_runs : [];
+  const lastVerify = verifyRuns.length ? verifyRuns[verifyRuns.length - 1] : null;
+  if (lastVerify && (lastVerify.detail_ref || lastVerify.id)) {
+    const aTime = Date.parse(lastAttempt?.finished_at || lastAttempt?.started_at || '') || 0;
+    const vTime = Date.parse(lastVerify.finished_at || '') || 0;
+    if (!lastAttempt || vTime >= aTime) {
+      return lastVerify.detail_ref || lastVerify.id;
+    }
+  }
+  return lastAttempt?.detail_ref || lastAttempt?.id || null;
 }
 
 /**
@@ -249,7 +258,7 @@ export function buildCompactResult(rawResult, { attemptId = null } = {}) {
       outcome: 'interrupted_or_blocked',
       unverified: !rec.candidate_ref && status !== 'verified_ready_to_apply' && status !== 'applied',
       last_completed_stage: rec.verify ? 'verify' : rec.audit ? 'audit' : rec.finished_at ? 'codex_run' : 'preflight',
-      termination_reason: rawResult.stop_reason || rec.error_summary || status,
+      termination_reason: redactText(rawResult.stop_reason || rec.error_summary || status),
       pending_checks: rec.mode === 'implement' && !rec.verify?.passed ? ['audit', 'verify'] : [],
       launch_budget: rawResult.launch_budget || null,
       completed_work: rawResult.completed_work || null,
@@ -260,7 +269,7 @@ export function buildCompactResult(rawResult, { attemptId = null } = {}) {
   // 1. Passed
   if (status === 'verified_ready_to_apply' || status === 'applied') {
     if (rec.mode === 'review') {
-      const fullText = typeof rec.final_text === 'string' ? rec.final_text : '';
+      const fullText = redactText(typeof rec.final_text === 'string' ? rec.final_text : '');
       const totalBytes = Buffer.byteLength(fullText, 'utf8');
       const truncated = fullText.length > MAX_REVIEW_EXCERPT_CHARS;
       return {

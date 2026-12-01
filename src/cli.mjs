@@ -24,6 +24,8 @@ import {
   isDeepQuotaRun,
   normalizeRuntimePolicy,
   recordRunOutcome,
+  releaseDeepRunSlot,
+  reserveDeepRunSlot,
   resolveAuthStrategy,
   resolveExecutionProfile,
   resolveTaskLaunchLimit,
@@ -32,6 +34,7 @@ import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
 import {
   buildCompactResult,
   readAttemptDetail,
+  redactText,
   sanitizeValue,
   writeAttemptDetail,
 } from './summary.mjs';
@@ -182,6 +185,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
   let workspaceDir = null;
   let retryCount = 0;
   let baseRecord = null;
+  let activeDeepReservationId = null;
 
   try {
     const existing = readTaskRecord(stateDir, order.task_id);
@@ -274,30 +278,38 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       model: resolvedProfile.model,
       reasoningEffort: resolvedProfile.reasoning_effort,
     });
-    if (
-      policy.quota.max_deep_runs_24h > 0 &&
-      isDeepOrHeavyAstra &&
-      quotaStatus.totals_24h.deep_runs >= policy.quota.max_deep_runs_24h &&
-      !order.approve_elevated
-    ) {
-      statusToSet = 'elevated_approval_required';
-      return {
-        idempotent: false,
-        busy: false,
-        elevated_approval_required: true,
-        deep_budget_exceeded: true,
-        quota: quotaStatus,
-        requested: {
-          profile: resolvedProfile.profile,
-          model: resolvedProfile.model,
-          reasoning_effort: resolvedProfile.reasoning_effort,
-          reason: `24h autonomous deep/Astra budget reached (${quotaStatus.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h})`,
-        },
-        approval_hint:
-          `24h autonomous deep/Astra quota budget reached (${quotaStatus.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h}). ` +
-          'Downgrade to profile="standard" (gpt-6.2-sol/high, 500k context) or profile="light" (gpt-6.2-sol/medium), ' +
-          'OR ask the user for explicit approval and re-dispatch with approve_elevated=true.',
-      };
+    if (policy.quota.max_deep_runs_24h > 0 && isDeepOrHeavyAstra) {
+      const resId = `${order.task_id}-${runToken}-init`;
+      const reserved = reserveDeepRunSlot(stateDir, {
+        maxDeepRuns24h: policy.quota.max_deep_runs_24h,
+        approveElevated: Boolean(order.approve_elevated),
+        reservationId: resId,
+        taskId: order.task_id,
+        profile: resolvedProfile.profile,
+        model: resolvedProfile.model,
+        reasoningEffort: resolvedProfile.reasoning_effort,
+      });
+      if (!reserved.allowed) {
+        statusToSet = 'elevated_approval_required';
+        return {
+          idempotent: false,
+          busy: false,
+          elevated_approval_required: true,
+          deep_budget_exceeded: true,
+          quota: reserved.quota,
+          requested: {
+            profile: resolvedProfile.profile,
+            model: resolvedProfile.model,
+            reasoning_effort: resolvedProfile.reasoning_effort,
+            reason: `24h autonomous deep/Astra budget reached (${reserved.quota.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h})`,
+          },
+          approval_hint:
+            `24h autonomous deep/Astra quota budget reached (${reserved.quota.totals_24h.deep_runs}/${policy.quota.max_deep_runs_24h}). ` +
+            'Downgrade to profile="standard" or profile="light", ' +
+            'OR ask the user for explicit approval and re-dispatch with approve_elevated=true.',
+        };
+      }
+      activeDeepReservationId = resId;
     }
 
     let auth = resolveAuthStrategy({ runtime, order, quotaStatus });
@@ -358,6 +370,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       max_launches: launchLimit.limit,
       requested_max_launches: launchLimit.requested_limit,
       run_attempts: existing?.run_attempts ?? [],
+      verify_runs: Array.isArray(existing?.verify_runs) ? [...existing.verify_runs] : [],
       session_id: order.session_id || existing?.session_id || null,
       candidate_ref: null,
       audit: null,
@@ -515,11 +528,14 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       if (statusToSet !== 'unknown_needs_reconcile') {
         updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
       }
+      const consumedResId = activeDeepReservationId;
+      activeDeepReservationId = null;
       updatedQuota = recordRunOutcome(stateDir, {
         ...attempt,
+        reservation_id: consumedResId,
         task_id: order.task_id,
         mode: order.mode,
-        error_summary: result.error_summary,
+        error_summary: redactText(result.error_summary || '', secrets),
       }, runtime);
       return result;
     };
@@ -545,23 +561,40 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       } else {
         const workspaceCleanForFallback = order.mode === 'review' || getGitStatusEntries(runtime.git_exe, workspaceDir, stateDir).length === 0;
         if (workspaceCleanForFallback) {
-          const fallbackAuth = resolveAuthStrategy({
-            runtime,
-            order: { ...order, auth_mode: 'api_key' },
-            quotaStatus: updatedQuota,
-          });
-          auth = fallbackAuth;
-          baseRecord = {
-            ...baseRecord,
-            auth_method: fallbackAuth.method,
-            auth_fallback_used: true,
-            session_id: null,
-          };
-          writeTaskRecord(stateDir, baseRecord);
+          let fallbackDeepAllowed = true;
+          if (policy.quota.max_deep_runs_24h > 0 && isDeepOrHeavyAstra) {
+            const fbResId = `${order.task_id}-${runToken}-fallback`;
+            const fbReserved = reserveDeepRunSlot(stateDir, {
+              maxDeepRuns24h: policy.quota.max_deep_runs_24h,
+              approveElevated: Boolean(order.approve_elevated),
+              reservationId: fbResId,
+              taskId: order.task_id,
+              profile: resolvedProfile.profile,
+              model: resolvedProfile.model,
+              reasoningEffort: resolvedProfile.reasoning_effort,
+            });
+            fallbackDeepAllowed = fbReserved.allowed;
+            if (fbReserved.allowed) activeDeepReservationId = fbResId;
+          }
+          if (fallbackDeepAllowed) {
+            const fallbackAuth = resolveAuthStrategy({
+              runtime,
+              order: { ...order, auth_mode: 'api_key' },
+              quotaStatus: updatedQuota,
+            });
+            auth = fallbackAuth;
+            baseRecord = {
+              ...baseRecord,
+              auth_method: fallbackAuth.method,
+              auth_fallback_used: true,
+              session_id: null,
+            };
+            writeTaskRecord(stateDir, baseRecord);
 
-          runRes = await runAttempt('api_fallback', { ...effectiveOrder, session_id: null }, null);
-          if (baseRecord.status === 'cancelled' || baseRecord.status === 'unknown_needs_reconcile') {
-            return { busy: false, idempotent: false, record: baseRecord };
+            runRes = await runAttempt('api_fallback', { ...effectiveOrder, session_id: null }, null);
+            if (baseRecord.status === 'cancelled' || baseRecord.status === 'unknown_needs_reconcile') {
+              return { busy: false, idempotent: false, record: baseRecord };
+            }
           }
         }
       }
@@ -610,8 +643,8 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       usage: runRes.usage,
       mcp_tool_calls: runRes.mcp_tool_calls,
       command_executions: runRes.command_executions,
-      error_summary: runRes.error_summary,
-      final_text: runRes.final_text,
+      error_summary: redactText(runRes.error_summary || '', secrets),
+      final_text: redactText(runRes.final_text || '', secrets),
       candidate_ref: candidateRef,
       audit: sanitizedAudit,
       verify: sanitizedVerify,
@@ -681,6 +714,9 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     throw err;
   } finally {
     try {
+      if (typeof activeDeepReservationId === 'string' && activeDeepReservationId) {
+        releaseDeepRunSlot(stateDir, activeDeepReservationId);
+      }
       clearInterval(poll);
       fs.rmSync(requestFile, { force: true });
       const pf = progressFilePath(stateDir, order.task_id);
@@ -910,7 +946,8 @@ export async function executeUsageEstimate(order, { runtime, projectsConfig, sam
   }
 
   if (hasMilestones) {
-    const project = resolveProject(order.project_id, 'review', projectsConfig, null, runtime);
+    const firstMode = order.milestones.find((m) => m && (m.mode === 'review' || m.mode === 'implement'))?.mode || 'implement';
+    const project = resolveProject(order.project_id, firstMode, projectsConfig, null, runtime);
     return estimateProjectMilestones({
       stateDir: runtime.state_dir,
       projectId: project.project_id,
