@@ -12,6 +12,7 @@ import {
   executeListModels,
   executeRunOrder,
   executeStatusTask,
+  executeUsageEstimate,
 } from './cli.mjs';
 import { loadProjectsConfig, loadRuntimeConfig } from './config.mjs';
 import { resolveProject } from './registry.mjs';
@@ -164,6 +165,24 @@ const TOOLS = [
     },
   },
   {
+    name: 'codex_estimate_usage',
+    description: 'Estimate one pending work order from completed local records, or refresh the remaining token estimate using its observed usage.',
+    inputSchema: {
+      type: 'object',
+      required: ['project_id', 'mode'],
+      properties: {
+        project_id: { type: 'string' },
+        task_id: { type: 'string' },
+        mode: { type: 'string', enum: ['review', 'implement'] },
+        profile: { type: 'string', enum: ['light', 'standard', 'deep'] },
+        model: { type: 'string' },
+        reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
+        auth_mode: { type: 'string', enum: ['auto', 'chatgpt', 'api_key'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'codex_status',
     description: 'Fetch the saved run_record.json (and live_progress if currently running) for a task_id.',
     inputSchema: {
@@ -300,6 +319,10 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
     const specPath = path.join(runtime.state_dir, 'orders', `integrate-${Date.now()}.json`);
     atomicWriteJson(specPath, { integration_cases: args.integration_cases });
     return executeIntegrateProject(args.project_id, specPath, { runtime, projectsConfig });
+  }
+
+  if (name === 'codex_estimate_usage') {
+    return executeUsageEstimate(args, { runtime, projectsConfig });
   }
 
   if (name === 'codex_status') {

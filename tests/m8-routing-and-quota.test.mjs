@@ -17,7 +17,7 @@ import {
   resolveAuthStrategy,
   resolveExecutionProfile,
 } from '../src/policy.mjs';
-import { runGit } from '../src/workspace-manager.mjs';
+import { runGit, writeTaskRecord } from '../src/workspace-manager.mjs';
 
 const realRuntime = loadRuntimeConfig();
 
@@ -558,6 +558,62 @@ test('M8.5: MCP adapter exposes v1.1 schema fields and marks cooldown_blocked as
     assert.equal(call2.result.isError, true);
     const body2 = JSON.parse(call2.result.content[0].text);
     assert.equal(body2.cooldown_blocked, true);
+
+    const estimateArgs = { project_id: 'm8-mcp-demo', mode: 'review', profile: 'light' };
+    const estimate = async (rpcId, taskId) => {
+      const response = await rpc(rpcId, 'tools/call', {
+        name: 'codex_estimate_usage',
+        arguments: { ...estimateArgs, task_id: taskId },
+      });
+      assert.equal(response.result.isError, false);
+      return JSON.parse(response.result.content[0].text);
+    };
+    const cold = await estimate(5);
+    assert.equal(cold.reason, 'insufficient_samples');
+    assert.equal(cold.estimated_total_tokens, null);
+    const record = {
+      project_id: estimateArgs.project_id,
+      mode: estimateArgs.mode,
+      status: 'verified_ready_to_apply',
+    };
+    const attempt = {
+      id: '1.1',
+      profile: 'light',
+      model: 'gpt-6.2-sol',
+      reasoning_effort: 'medium',
+      auth_method: 'chatgpt',
+      finished_at: '2026-12-01T00:00:00Z',
+    };
+    for (const input_tokens of [90, 140, 190]) {
+      writeTaskRecord(stateDir, {
+        ...record,
+        task_id: `sample-${input_tokens}`,
+        run_attempts: [{ ...attempt, usage: { input_tokens, output_tokens: 10 } }],
+      });
+    }
+    writeTaskRecord(stateDir, {
+      ...record,
+      task_id: 'legacy-missing',
+      usage: { input_tokens: 9000, output_tokens: 10 },
+    });
+    const warm = await estimate(6);
+    assert.equal(warm.sample_count, 3);
+    assert.deepEqual(warm.estimated_total_tokens, { min: 100, max: 200 });
+    assert.deepEqual(warm.estimated_remaining_tokens, { min: 100, max: 200 });
+    assert.equal(warm.account_quota_status, 'unknown');
+
+    const retry = { ...record, task_id: 'estimate-retry', status: 'verify_failed' };
+    writeTaskRecord(stateDir, {
+      ...retry,
+      run_attempts: [{ ...attempt, usage: { input_tokens: 35, output_tokens: 5 } }],
+    });
+    const updated = await estimate(7, retry.task_id);
+    assert.equal(updated.observed_tokens, 40);
+    assert.deepEqual(updated.estimated_remaining_tokens, { min: 60, max: 160 });
+
+    writeTaskRecord(stateDir, { ...retry, run_attempts: [{ ...attempt, usage: null }] });
+    assert.equal((await estimate(8, retry.task_id)).reason, 'incomplete_current_usage');
+    assert.equal(getQuotaStatus(stateDir).totals_24h.runs, 1);
   } finally {
     if (child) child.kill();
     fs.rmSync(tmp, { recursive: true, force: true });

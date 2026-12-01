@@ -94,6 +94,7 @@ Open a new conversation in Antigravity and toggle **Codex Orchestrator** under *
 
 ```bash
 node src/cli.mjs run orders/my-task.order.json
+node src/cli.mjs estimate orders/my-task.order.json
 node src/cli.mjs verify <task_id>
 node src/cli.mjs apply <task_id>
 node src/cli.mjs integrate <project_id> orders/integration.json
@@ -103,6 +104,8 @@ node src/cli.mjs doctor
 node src/cli.mjs cleanup [--project <id>] [--include-failed] [--dry-run]
 node src/cli.mjs unlock <project_id> --force-reconciled
 ```
+
+The estimate command and MCP tool `codex_estimate_usage` use completed work orders from the same project, mode, model, reasoning profile, and authentication method. The first estimate needs three complete samples. Pass an existing task ID to refresh the remaining range using its recorded input and output tokens. Account quota feasibility is shown as unknown.
 
 ---
 

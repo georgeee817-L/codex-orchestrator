@@ -21,6 +21,7 @@ import {
   resolveExecutionProfile,
 } from './policy.mjs';
 import { assertAllowedPromptFile, resolveProject } from './registry.mjs';
+import { estimateOrderUsage } from './usage-estimate.mjs';
 import {
   applyVerifiedChanges,
   verifyWorkspaceCandidate,
@@ -640,6 +641,25 @@ export function executeStatusTask(taskId, { runtime }) {
   return liveProgress ? { record: rec, live_progress: liveProgress } : { record: rec };
 }
 
+export function executeUsageEstimate(order, { runtime, projectsConfig }) {
+  if (order.mode !== 'review' && order.mode !== 'implement') {
+    throw new Error('Usage estimate mode must be review or implement');
+  }
+  const project = resolveProject(order.project_id, order.mode, projectsConfig, null, runtime);
+  const profile = resolveExecutionProfile({ runtime, order });
+  const auth = resolveAuthStrategy({ runtime, order, quotaStatus: getQuotaStatus(runtime.state_dir) });
+  return estimateOrderUsage({
+    stateDir: runtime.state_dir,
+    projectId: project.project_id,
+    taskId: order.task_id,
+    mode: order.mode,
+    profile: profile.profile,
+    model: profile.model,
+    reasoningEffort: profile.reasoning_effort,
+    authMethod: auth.method,
+  });
+}
+
 export function executeCleanup(opts = {}, { runtime, projectsConfig }) {
   return cleanupWorkspaces({
     gitExe: runtime.git_exe,
@@ -721,6 +741,11 @@ async function main() {
       return print(res, ok ? 0 : 1);
     }
 
+    if (cmd === 'estimate' && argv[1]) {
+      const order = JSON.parse(fs.readFileSync(path.resolve(argv[1]), 'utf8'));
+      return print(executeUsageEstimate(order, { runtime, projectsConfig }));
+    }
+
     if (cmd === 'verify' && argv[1]) {
       const res = await executeVerifyTask(argv[1], { runtime, projectsConfig });
       const ok = !res.busy && res.record?.status === 'verified_ready_to_apply';
@@ -781,7 +806,7 @@ async function main() {
       return print(res, 0);
     }
 
-    return print({ error: 'Usage: cli.mjs <run|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota|models> ...' }, 1);
+    return print({ error: 'Usage: cli.mjs <run|estimate|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota|models> ...' }, 1);
   } catch (err) {
     return print({ error: String(err?.message || err) }, 1);
   }
