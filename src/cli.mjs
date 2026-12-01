@@ -250,6 +250,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       retry_count: retryCount,
       max_code_retries: maxCodeRetries,
       attempt_count: attemptNum,
+      run_attempts: existing?.run_attempts ?? [],
       session_id: order.session_id || existing?.session_id || null,
       candidate_ref: null,
       audit: null,
@@ -290,48 +291,83 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       timeout_sec: resolvedProfile.timeout_sec,
     };
 
-    let runRes = await runCodex({
-      runtime,
-      order: effectiveOrder,
-      sandboxMode: project.sandbox_mode,
-      workspaceDir,
-      promptText,
-      prevRecord: existing,
-      auth,
-      signal: controller.signal,
-      onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
-      onProgress: handleProgress,
-    });
-
-    if (runRes.status === 'unknown_needs_reconcile') {
-      statusToSet = runRes.status;
-      const record = { ...baseRecord, status: statusToSet, error_summary: runRes.error_summary };
-      writeTaskRecord(stateDir, record);
-      return { busy: false, idempotent: false, record };
-    }
-    updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
-    let latestAfterRun = readTaskRecord(stateDir, order.task_id);
-    if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
-      statusToSet = latestAfterRun.status;
-      return { idempotent: false, busy: false, record: latestAfterRun };
-    }
-
-    let updatedQuota = recordRunOutcome(
-      stateDir,
-      {
-        task_id: order.task_id,
-        mode: order.mode,
+    let updatedQuota = quotaStatus;
+    const runAttempt = async (reason, attemptOrder, prevRecord) => {
+      const attempt = {
+        id: `${attemptNum}.${reason === 'api_fallback' ? 2 : 1}`,
+        reason,
         profile: resolvedProfile.profile,
         model: resolvedProfile.model,
         reasoning_effort: resolvedProfile.reasoning_effort,
         auth_method: auth.method,
-        status: runRes.status,
-        duration_ms: runRes.duration_ms,
-        usage: runRes.usage,
-        error_summary: runRes.error_summary,
-      },
-      runtime
-    );
+        timeout_sec: resolvedProfile.timeout_sec,
+        prompt_bytes: Buffer.byteLength(promptText, 'utf8'),
+        status: 'starting',
+        started_at: new Date().toISOString(),
+        usage: null,
+        usage_source: null,
+      };
+      baseRecord.run_attempts.push(attempt);
+      writeTaskRecord(stateDir, baseRecord);
+      let result;
+      try {
+        result = await runCodex({
+          runtime,
+          order: attemptOrder,
+          sandboxMode: project.sandbox_mode,
+          workspaceDir,
+          promptText,
+          prevRecord,
+          auth,
+          signal: controller.signal,
+          onPid: (pid) => {
+            updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid);
+            attempt.status = 'running';
+            writeTaskRecord(stateDir, baseRecord);
+          },
+          onProgress: handleProgress,
+        });
+      } catch (err) {
+        attempt.status = 'failed';
+        attempt.finished_at = new Date().toISOString();
+        throw err;
+      }
+      statusToSet = result.status;
+      Object.assign(attempt, {
+        status: result.status,
+        started_at: result.started_at,
+        finished_at: result.finished_at,
+        duration_ms: result.duration_ms,
+        output_bytes: Buffer.byteLength(result.final_text || '', 'utf8'),
+        usage: result.usage,
+        usage_source: result.usage ? 'codex_exec_json' : null,
+        session_id: result.session_id,
+      });
+      const latest = readTaskRecord(stateDir, order.task_id);
+      if (latest?.status === 'cancelled' || latest?.status === 'unknown_needs_reconcile') {
+        statusToSet = latest.status;
+      }
+      if (statusToSet === 'cancelled' || statusToSet === 'unknown_needs_reconcile') {
+        baseRecord.status = statusToSet;
+        baseRecord.error_summary = result.error_summary;
+      }
+      writeTaskRecord(stateDir, baseRecord);
+      if (statusToSet !== 'unknown_needs_reconcile') {
+        updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
+      }
+      updatedQuota = recordRunOutcome(stateDir, {
+        ...attempt,
+        task_id: order.task_id,
+        mode: order.mode,
+        error_summary: result.error_summary,
+      }, runtime);
+      return result;
+    };
+
+    let runRes = await runAttempt(order.rework ? 'rework' : 'initial', effectiveOrder, existing);
+    if (baseRecord.status === 'cancelled' || baseRecord.status === 'unknown_needs_reconcile') {
+      return { busy: false, idempotent: false, record: baseRecord };
+    }
 
     const apiKeyEnvVar = policy.auth.api_key_env_var;
     const apiKeyPresent = typeof process.env[apiKeyEnvVar] === 'string' && process.env[apiKeyEnvVar].trim().length > 0;
@@ -359,65 +395,30 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       };
       writeTaskRecord(stateDir, baseRecord);
 
-      runRes = await runCodex({
-        runtime,
-        order: { ...effectiveOrder, session_id: null },
-        sandboxMode: project.sandbox_mode,
-        workspaceDir,
-        promptText,
-        prevRecord: null,
-        auth: fallbackAuth,
-        signal: controller.signal,
-        onPid: (pid) => updateLockPid(stateDir, project.project_id, order.task_id, runToken, pid),
-        onProgress: handleProgress,
-      });
-
-      if (runRes.status === 'unknown_needs_reconcile') {
-        statusToSet = runRes.status;
-        const record = { ...baseRecord, status: statusToSet, error_summary: runRes.error_summary };
-        writeTaskRecord(stateDir, record);
-        return { busy: false, idempotent: false, record };
+      runRes = await runAttempt('api_fallback', { ...effectiveOrder, session_id: null }, null);
+      if (baseRecord.status === 'cancelled' || baseRecord.status === 'unknown_needs_reconcile') {
+        return { busy: false, idempotent: false, record: baseRecord };
       }
-      updateLockPid(stateDir, project.project_id, order.task_id, runToken, null);
-      latestAfterRun = readTaskRecord(stateDir, order.task_id);
-      if (latestAfterRun?.status === 'cancelled' || latestAfterRun?.status === 'unknown_needs_reconcile') {
-        statusToSet = latestAfterRun.status;
-        return { idempotent: false, busy: false, record: latestAfterRun };
-      }
-
-      updatedQuota = recordRunOutcome(
-        stateDir,
-        {
-          task_id: order.task_id,
-          mode: order.mode,
-          profile: resolvedProfile.profile,
-          model: resolvedProfile.model,
-          reasoning_effort: resolvedProfile.reasoning_effort,
-          auth_method: fallbackAuth.method,
-          status: runRes.status,
-          duration_ms: runRes.duration_ms,
-          usage: runRes.usage,
-          error_summary: runRes.error_summary,
-        },
-        runtime
-      );
     }
 
     statusToSet = runRes.status;
     let audit = null;
     let verify = null;
     let candidateRef = null;
+    let verificationDurationMs = null;
 
     if (runRes.status === 'succeeded_pending_verify') {
       if (order.mode === 'review') {
         statusToSet = 'verified_ready_to_apply';
       } else {
+        const verificationStartedAt = Date.now();
         ({ audit, verify } = await verifyWorkspaceCandidate({
           gitExe: runtime.git_exe,
           workspaceDir,
           order: effectiveOrder,
           project,
         }));
+        verificationDurationMs = Date.now() - verificationStartedAt;
         candidateRef = verify.passed ? verify.candidate_ref : null;
         statusToSet = verify.passed ? 'verified_ready_to_apply' : 'verify_failed';
       }
@@ -435,6 +436,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       session_id: runRes.session_id || baseRecord.session_id,
       exit_code: runRes.exit_code,
       duration_ms: runRes.duration_ms,
+      verification_duration_ms: verificationDurationMs,
       finished_at: runRes.finished_at,
       usage: runRes.usage,
       mcp_tool_calls: runRes.mcp_tool_calls,
@@ -505,6 +507,7 @@ export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
       verify_commands: rec.order_snapshot.verify_commands,
       allow_empty_verify: rec.order_snapshot.allow_empty_verify,
     };
+    const verificationStartedAt = Date.now();
     const { audit, verify } = await verifyWorkspaceCandidate({
       gitExe: runtime.git_exe,
       workspaceDir: rec.workspace_dir,
@@ -513,6 +516,7 @@ export async function executeVerifyTask(taskId, { runtime, projectsConfig }) {
     });
     rec.audit = audit;
     rec.verify = verify;
+    rec.verification_duration_ms = Date.now() - verificationStartedAt;
     if (audit.passed && verify.passed) {
       rec.candidate_ref = verify.candidate_ref;
       rec.status = 'verified_ready_to_apply';

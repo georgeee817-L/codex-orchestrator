@@ -396,8 +396,12 @@ function computeQuotaStatusFromState(state, nowMs = Date.now()) {
     input_tokens: 0,
     cached_input_tokens: 0,
     output_tokens: 0,
+    usage_missing_runs: 0,
+    cached_input_tokens_missing_runs: 0,
   };
 
+  let comparableInputTokens = 0;
+  let comparableCachedTokens = 0;
   for (const r of state.recent_runs || []) {
     const t = Date.parse(r?.at);
     if (!Number.isFinite(t) || t < cutoffMs) continue;
@@ -413,14 +417,28 @@ function computeQuotaStatusFromState(state, nowMs = Date.now()) {
     }
     if (r.status === 'rate_limited') totals24h.rate_limited_runs += 1;
     const u = r.usage;
-    if (u && typeof u === 'object') {
-      totals24h.input_tokens += Number(u.input_tokens || 0);
-      totals24h.cached_input_tokens += Number(u.cached_input_tokens || 0);
-      totals24h.output_tokens += Number(u.output_tokens || 0);
+    if (!u || typeof u !== 'object') {
+      totals24h.usage_missing_runs += 1;
+      continue;
+    }
+    totals24h.input_tokens += Number(u.input_tokens || 0);
+    totals24h.cached_input_tokens += Number(u.cached_input_tokens || 0);
+    totals24h.output_tokens += Number(u.output_tokens || 0);
+    if (u.cached_input_tokens == null) totals24h.cached_input_tokens_missing_runs += 1;
+    if (Number.isSafeInteger(u.input_tokens) && u.input_tokens > 0 &&
+        Number.isSafeInteger(u.cached_input_tokens) && u.cached_input_tokens >= 0 &&
+        u.cached_input_tokens <= u.input_tokens) {
+      comparableInputTokens += u.input_tokens;
+      comparableCachedTokens += u.cached_input_tokens;
     }
   }
 
   return {
+    cache_stats_24h: {
+      comparable_input_tokens: comparableInputTokens,
+      cached_share: comparableInputTokens ? comparableCachedTokens / comparableInputTokens : null,
+      known_input_coverage: totals24h.input_tokens ? comparableInputTokens / totals24h.input_tokens : null,
+    },
     in_cooldown: inCooldown,
     cooldown_remaining_sec: remainingSec,
     chatgpt_cooldown_until: inCooldown ? state.chatgpt_cooldown_until : null,

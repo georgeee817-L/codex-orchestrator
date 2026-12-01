@@ -388,6 +388,19 @@ test('M8.4: Tier 3 automatic fallback succeeds once on rate_limited without leak
     assert.equal(res.record.auth_method, 'api_key');
     assert.equal(res.record.auth_fallback_used, true);
     assert.equal(res.record.final_text, 'API_FALLBACK_OK');
+    assert.deepEqual(res.record.run_attempts.map(({ id, reason, status, auth_method }) => ({
+      id, reason, status, auth_method,
+    })), [
+      { id: '1.1', reason: 'initial', status: 'rate_limited', auth_method: 'chatgpt' },
+      { id: '1.2', reason: 'api_fallback', status: 'succeeded_pending_verify', auth_method: 'api_key' },
+    ]);
+    assert.equal(res.record.run_attempts[0].usage, null);
+    assert.equal(res.record.run_attempts[1].usage.cached_input_tokens, 4);
+    assert.equal(res.record.run_attempts[1].prompt_bytes, Buffer.byteLength('test automatic tier3 fallback'));
+    assert.equal(res.record.run_attempts[1].usage_source, 'codex_exec_json');
+    const duplicate = await executeRunOrder(orderPath, { runtime, projectsConfig });
+    assert.equal(duplicate.idempotent, true);
+    assert.equal(duplicate.record.run_attempts.length, 2);
 
     // Verify no secret leaked into task record or quota_state.json
     const taskRaw = fs.readFileSync(path.join(stateDir, 'tasks', 'T-M8-T3.json'), 'utf8');
@@ -410,6 +423,24 @@ test('M8.4: Tier 3 automatic fallback succeeds once on rate_limited without leak
 
     const cleared = clearQuotaCooldown(stateDir);
     assert.equal(cleared.in_cooldown, false);
+
+    const reworkOrder = JSON.parse(fs.readFileSync(orderPath, 'utf8'));
+    fs.writeFileSync(orderPath, JSON.stringify({ ...reworkOrder, rework: true, prompt: '复查' }));
+    const reworkRuntime = { ...runtime, codex_env_extra: { MOCK_BEHAVIOR: 'ok' } };
+    const rework = await executeRunOrder(orderPath, { runtime: reworkRuntime, projectsConfig });
+    assert.equal(rework.record.status, 'verified_ready_to_apply');
+    assert.equal(rework.record.run_attempts.length, 3);
+    const lastAttempt = rework.record.run_attempts.at(-1);
+    assert.equal(lastAttempt.id, '2.1');
+    assert.equal(lastAttempt.reason, 'rework');
+    assert.equal(lastAttempt.prompt_bytes, 6);
+    assert.equal(lastAttempt.usage.cached_input_tokens, undefined);
+
+    const quota = getQuotaStatus(stateDir);
+    assert.equal(quota.totals_24h.usage_missing_runs, 1);
+    assert.equal(quota.totals_24h.cached_input_tokens_missing_runs, 1);
+    assert.equal(quota.cache_stats_24h.cached_share, 4 / 20);
+    assert.equal(quota.cache_stats_24h.known_input_coverage, 20 / 30);
   } finally {
     if (prevVar === undefined) delete process.env.TEST_FALLBACK_KEY;
     else process.env.TEST_FALLBACK_KEY = prevVar;
