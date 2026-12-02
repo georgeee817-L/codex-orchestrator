@@ -448,7 +448,7 @@ function startMcpServer(configOpts) {
         result: {
           protocolVersion: req.params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'codex-orchestrator', version: '1.3.0' },
+          serverInfo: { name: 'codex-orchestrator', version: '2.0.0' },
         },
       });
     }

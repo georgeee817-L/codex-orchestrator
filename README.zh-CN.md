@@ -1,10 +1,10 @@
-# Codex Orchestrator（面向 Google Antigravity + ChatGPT Plus）
+# MACA — Multi-Agent Cooperative Architects（多智能体协同架构与安全交付门禁 · v2.0）
 
 [English](README.md) | **简体中文**
 
-一个零第三方依赖的 Node.js 任务编排器、独立验收器与 **Google Antigravity 插件**，让 Antigravity 能够安全地调度本地 **OpenAI Codex CLI**（直接复用现有的 ChatGPT Plus 订阅，**无需额外配置 API Key**）。
+一个零第三方依赖的 Node.js **多智能体协同编排器与工程交付门禁**，支持 **任意 MCP 主控端**（Codex / GPT、Claude Code、Cursor、Google Antigravity）安全调度 **任意审查与执行 AI**（`codex-cli`、`claude-code`、DeepSeek Harness `dsh-cli`、以及覆盖 DeepSeek / Qwen / GLM / Ollama 的 `openai-compat`）。
 
-它不盲信模型的口头自述，也不授予无限制的磁盘写入权限；每一次委派都会依次经过隔离的 `git worktree`、独立的文件系统基线审计、受测快照验证、白名单事务性应用，以及真实的跨模块集成门禁。
+它不盲信模型的口头自述，也不授予无限制的磁盘写入权限；每一次委派都会依次经过隔离的 `git worktree`、独立的文件系统基线审计、受测快照验证、白名单事务性应用，以及真实的跨模块集成门禁。同时内置零依赖本地中英双语面板（`npm run ui`），提供三角色配方切换、只写不回显的本地 API Key 录入，以及**一键复制给 AI 自动完成 3 端接入配置**。
 
 ---
 
@@ -86,6 +86,15 @@ node src/cli.mjs models
 node src/cli.mjs quota [--live-account | --reset]
 node src/cli.mjs doctor
 node src/cli.mjs cleanup [--project <id>] [--include-failed] [--dry-run]
+
+# 零依赖本地中英双语状态面板（三角色配方、一键复制 AI 自动配置、本地只写 API Key 录入）
+npm run ui
+
+# 为 Codex / Claude Code / Cursor / Antigravity 生成主控端 MCP 与规则配置
+node scripts/setup.mjs host codex
+node scripts/setup.mjs host claude
+node scripts/setup.mjs host cursor
+node scripts/setup.mjs host antigravity
 
 # 零额度跨模块契约冲突演示、本地指标报告与 P3 对照实验/快照压测
 npm run demo:contract

@@ -1,8 +1,8 @@
-# Codex Orchestrator (for Google Antigravity + ChatGPT Plus)
+# MACA — Multi-Agent Cooperative Architects (`codex-orchestrator` v2.0)
 
 **English** | [简体中文](README.zh-CN.md)
 
-Zero-dependency Node.js orchestrator, independent verifier, and **Google Antigravity Plugin** that lets Antigravity safely orchestrate **OpenAI Codex CLI** (using your existing ChatGPT Plus subscription, **no extra API key required**).
+Zero-dependency Node.js **Multi-Agent Delivery Gate**, independent verifier, and MCP orchestrator that lets **any MCP controller host** (Codex / GPT, Claude Code, Cursor, Google Antigravity) safely coordinate **any review & execution AI** (`codex-cli`, `claude-code`, DeepSeek Harness `dsh-cli`, and `openai-compat` for DeepSeek/Qwen/GLM/Ollama).
 
 Instead of blindly trusting model self-reports or granting unrestricted disk access, every delegation runs through an isolated `git worktree`, an independent filesystem-vs-baseline audit, snapshot verification, transactional allowlist patching, and a real cross-module integration gate.
 
@@ -107,6 +107,15 @@ node src/cli.mjs cancel <task_id>
 node src/cli.mjs doctor
 node src/cli.mjs cleanup [--project <id>] [--include-failed] [--dry-run]
 node src/cli.mjs unlock <project_id> --force-reconciled
+
+# Zero-dependency local bilingual dashboard (roles, one-click AI auto-setup prompts, write-only API key vault)
+npm run ui
+
+# Generate host MCP + rules configs for Codex, Claude Code, Cursor, or Antigravity
+node scripts/setup.mjs host codex
+node scripts/setup.mjs host claude
+node scripts/setup.mjs host cursor
+node scripts/setup.mjs host antigravity
 
 # Reproducible cross-module contract-mismatch demo (zero quota cost), local metrics & P3 comparison harness
 npm run demo:contract

@@ -2,10 +2,13 @@
 
 These tags reconstruct the project milestones for its first public distribution. Each entry describes the implementation at that milestone.
 
-## Unreleased (v1.4 / v1.5)
+## 2.0.0
 
-- **v1.4 (`WorkerAdapter` abstraction)**: Extracted `src/adapters/index.mjs` and `src/adapters/codex-cli.mjs`, enabling per-role adapter binding (`adapter: "codex-cli" | "dsh-cli" | "deepseek-harness"`), adapter-isolated cooldowns/usage records, and `run_token`-based cancellation for non-PID HTTP workers.
-- **v1.5 (DeepSeek Harness adapters: `dsh-cli` + `deepseek-harness`)**: Added `src/adapters/dsh-cli.mjs` for DeepSeek Harness Desktop's official `dsh` headless CLI (direct Electron-as-Node `shell: false` spawn, `--permission-mode read-only|workspace-write`, `--session-id` rework, NDJSON event parsing, `MISSING_CREDENTIAL` -> `auth_required` mapping) and `src/adapters/deepseek-harness.mjs` (zero-dependency HTTP API harness with `deepseek-chat`/`deepseek-reasoner` tiering, thinking-mode `reasoning_content` preservation, bounded file tools, SSRF/redirect defense, streaming cap, and pre-request token reservation).
+**MACA (Multi-Agent Cooperative Architects)** — Universal Multi-Agent Delivery Gate:
+- **Multi-Adapter Core (`WorkerAdapter`)**: Extracted `src/adapters/` with 4 production adapters — `codex-cli`, `claude-code`, `dsh-cli` (DeepSeek Harness Desktop CLI with Electron `app.asar` direct launch), and generalized `openai-compat` (DeepSeek, Qwen, GLM, Ollama, or custom OpenAI-compatible endpoints) plus `deepseek-harness` alias.
+- **Three-Role Decoupled Routing (`controller` / `reviewer` / `executor`)**: Added 5 built-in presets (`gpt-lead-deepseek-exec`, `gpt-lead-deepseek-api`, `claude-lead-codex-exec`, `antigravity-lead-gpt-exec`, `antigravity-lead-deepseek-exec`) and `controller_self` review short-circuit when the controller is stronger than the executor.
+- **Multi-Host Controller Onboarding**: Added canonical `maca_*` MCP tools (preserving all `codex_*` aliases for 100% backward compatibility) and `node scripts/setup.mjs host <antigravity|codex|claude|cursor>`.
+- **Zero-Dependency Local MACA Dashboard (`npm run ui`)**: Loopback-only (`127.0.0.1`) bilingual (ZH/EN) web dashboard with session token auth, tier intensity overview, active-only adapter readiness, 24h cache hit rate KPI, one-click AI auto-setup prompts per host, and write-only local API key vault (`config/secrets.env`, gitignored, auto-loaded, never echoed).
 
 ## 1.3.0
 

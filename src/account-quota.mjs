@@ -172,7 +172,7 @@ export function readAccountRateLimits({ runtime, timeoutMs = 5000, apiKeyEnvVar 
           jsonrpc: '2.0',
           id: 1,
           method: 'initialize',
-          params: { clientInfo: { name: 'codex-orchestrator', version: '1.3.0' } },
+          params: { clientInfo: { name: 'codex-orchestrator', version: '2.0.0' } },
         })}\n`
       );
     } catch {
