@@ -1,10 +1,12 @@
 import { codexCliAdapter } from './codex-cli.mjs';
 import { deepseekHarnessAdapter } from './deepseek-harness.mjs';
+import { dshCliAdapter } from './dsh-cli.mjs';
 
 export const DEFAULT_ADAPTER_ID = 'codex-cli';
 
 const REGISTRY = new Map([
   [codexCliAdapter.id, codexCliAdapter],
+  [dshCliAdapter.id, dshCliAdapter],
   [deepseekHarnessAdapter.id, deepseekHarnessAdapter],
 ]);
 

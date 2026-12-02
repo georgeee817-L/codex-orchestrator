@@ -78,6 +78,16 @@
     "astra-6.2": "gpt-6.2-astra"
   },
   "adapters": {
+    "dsh_cli": {
+      "dsh_exe": "<OPTIONAL_PATH_TO_DSH_CMD>",
+      "api_key_env_var": "DEEPSEEK_API_KEY",
+      "disable_subagents": true,
+      "allowed_models": [
+        "deepseek-flash",
+        "deepseek-chat",
+        "deepseek-reasoner"
+      ]
+    },
     "deepseek_harness": {
       "enabled": false,
       "base_url": "https://api.deepseek.com",

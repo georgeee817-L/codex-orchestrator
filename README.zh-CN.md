@@ -67,7 +67,7 @@ npm test
 - **账户窗口校准与多里程碑用量预估（`codex_estimate_usage`）**：通过 `codex app-server` 的 `account/rateLimits/read`（自动剥离账号标识）采样 5 小时 / 7 天窗口增量，排除跨重置、API 回退与并发重叠样本，支持单工单与多里程碑项目预估及时间顺序留出回测。
 - **紧凑摘要返回与按次日志索引（`compact: true`）**：本地确定性生成紧凑摘要（实测平均减少约 75% UTF-8 传输字节），保留首条可操作错误、文件位置与 `detail_ref`，并对输出中的 `Bearer` / `sk-` 凭证统一脱敏；每次运行与独立验收均独立落盘于 `state/tasks/<task_id>.attempts/`，支持随时按 `attempt_id` 回查。
 - **零额度契约冲突演示与工作流测量工具**：内置跨模块契约不匹配完整复现脚本（`npm run demo:contract`）、离线历史耗时与快照复制报告（`npm run report:metrics`），以及 AB/BA 双模型 vs 直接 Codex 对照实验与快照压测工具（`npm run compare:workflows`）。
-- **多适配器角色绑定与内置零依赖 DeepSeek Harness（`adapter: "codex-cli" | "deepseek-harness"`）**：支持在 `config/runtime.json` 中把评审层与执行层绑定到不同模型/适配器（例如：`review` 用 `codex-cli` 的 `gpt-6.2-astra/medium`，`implement` 用内置 `deepseek-harness`）。内置分级为 `light` = `deepseek-chat`、`standard`/`deep` = `deepseek-reasoner`（支持思考模式多轮 `reasoning_content` 内存保真），采用受控单 Worker 循环（禁止 Worker 内无界嵌套子代理，多模块并发由主控层工单编排），并内置 HTTPS/SSRF/重定向防护、流式响应上限、请求前 token 预算预留与 `run_token` 无 PID 取消。只需配置 `adapters.deepseek_harness.enabled: true` 并设置 `DEEPSEEK_API_KEY` 即可启用。
+- **多适配器角色绑定与 DeepSeek Harness 支持（`adapter: "codex-cli" | "dsh-cli" | "deepseek-harness"`）**：支持在 `config/runtime.json` 中把评审层与执行层绑定到不同模型/适配器（例如：`review` 用 `codex-cli` 的 `gpt-6.2-astra/medium`，`implement` 用 DeepSeek Harness）。同时提供 **`dsh-cli`**（直接以 `shell: false` 拉起 DeepSeek Harness 桌面版自带 `dsh` 无头 CLI，支持 `--permission-mode` 与 `--session-id` 续跑）与 **`deepseek-harness`**（内置零依赖 HTTP API Harness，`light`=`deepseek-chat`、`standard`/`deep`=`deepseek-reasoner`，带多轮 `reasoning_content` 内存保真、SSRF/重定向防护与请求前 token 预算预留）。
 - **可选 API Key 回退（默认关闭）**：`auth.allow_api_key_fallback` 默认为 `false`，确保 ChatGPT Plus 用户不会产生意外 API 账单。
 
 ---

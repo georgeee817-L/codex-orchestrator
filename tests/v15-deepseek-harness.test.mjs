@@ -365,3 +365,117 @@ test('V15.2: DeepSeek harness enforces SSRF/redirect defense, streaming size cap
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('V15.3: dsh-cli adapter parses NDJSON events, maps MISSING_CREDENTIAL to auth_required, and supports session_id rework', async () => {
+  const { tmp, repoDir, stateDir, ordersDir, head } = createFixtureRepo();
+  const mockDsh = path.join(tmp, 'mock-dsh.mjs');
+  fs.writeFileSync(
+    mockDsh,
+    `import fs from 'node:fs';
+const args = process.argv.slice(2);
+const permIdx = args.indexOf('--permission-mode');
+const perm = permIdx >= 0 ? args[permIdx + 1] : '';
+const sessIdx = args.indexOf('--session-id');
+const sess = sessIdx >= 0 ? args[sessIdx + 1] : '';
+const stdinText = fs.readFileSync(0, 'utf8');
+if (stdinText.includes('TRIGGER_MISSING_CRED')) {
+  console.log(JSON.stringify({ type: 'session', sessionId: 'session-err-1' }));
+  console.log(JSON.stringify({ type: 'final', sessionId: 'session-err-1', reason: { kind: 'error', error: { code: 'MISSING_CREDENTIAL', message: 'missing key' } }, text: '' }));
+  process.exit(1);
+}
+if (perm === 'workspace-write') {
+  if (sess === 'session-dsh-1') {
+    fs.writeFileSync('src/math.mjs', 'export function add(a, b) { return a + b; }\\n', 'utf8');
+    console.log(JSON.stringify({ type: 'session', sessionId: 'session-dsh-1' }));
+    console.log(JSON.stringify({ type: 'tool_call', name: 'edit_file' }));
+    console.log(JSON.stringify({ type: 'final', sessionId: 'session-dsh-1', usage: { input_tokens: 120, output_tokens: 45 }, text: 'Fixed add()' }));
+  } else {
+    console.log(JSON.stringify({ type: 'session', sessionId: 'session-dsh-1' }));
+    console.log(JSON.stringify({ type: 'final', sessionId: 'session-dsh-1', usage: { input_tokens: 100, output_tokens: 30 }, text: 'Incomplete first try' }));
+  }
+} else {
+  console.log(JSON.stringify({ type: 'session', sessionId: 'session-rev-1' }));
+  console.log(JSON.stringify({ type: 'final', sessionId: 'session-rev-1', usage: { input_tokens: 80, output_tokens: 20 }, text: 'Review OK (read-only)' }));
+}
+`,
+    'utf8'
+  );
+
+  try {
+    const runtime = {
+      ...realRuntime,
+      state_dir: stateDir,
+      adapters: {
+        dsh_cli: {
+          dsh_exe: realRuntime.node_exe,
+          dsh_prefix_args: [mockDsh],
+          allowed_models: ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'],
+        },
+      },
+    };
+    const projectsConfig = {
+      projects: [
+        {
+          project_id: 'dsh-proj',
+          root_path: repoDir,
+          allowed_modes: ['review', 'implement'],
+          sandbox_mode: 'workspace-write',
+          allowed_command_bins: [realRuntime.node_exe],
+          shared_readonly_dirs: [],
+        },
+      ],
+    };
+
+    // 1. MISSING_CREDENTIAL -> auth_required
+    const pAuth = path.join(ordersDir, 'DSH-AUTH.order.json');
+    fs.writeFileSync(pAuth, JSON.stringify({ task_id: 'DSH-AUTH', project_id: 'dsh-proj', mode: 'review', adapter: 'dsh-cli', profile: 'light', base_commit: head, prompt: 'TRIGGER_MISSING_CRED' }), 'utf8');
+    const rAuth = await executeRunOrder(pAuth, { runtime, projectsConfig });
+    assert.equal(rAuth.record.status, 'auth_required');
+
+    // 2. Implement initial (fails verify) -> rework with session_id (passes verify & applies)
+    const pImpl = path.join(ordersDir, 'DSH-IMPL.order.json');
+    fs.writeFileSync(
+      pImpl,
+      JSON.stringify({
+        task_id: 'DSH-IMPL',
+        project_id: 'dsh-proj',
+        mode: 'implement',
+        adapter: 'dsh-cli',
+        profile: 'standard',
+        base_commit: head,
+        allowed_changes: { modify: ['src/math.mjs'], create: [], delete: [] },
+        verify_commands: [{ name: 'math_test', argv: [realRuntime.node_exe, 'tests/math.test.mjs'] }],
+        prompt: 'Fix add()',
+      }),
+      'utf8'
+    );
+    const r1 = await executeRunOrder(pImpl, { runtime, projectsConfig });
+    assert.equal(r1.record.status, 'verify_failed');
+    assert.equal(r1.record.session_id, 'session-dsh-1');
+
+    fs.writeFileSync(
+      pImpl,
+      JSON.stringify({
+        task_id: 'DSH-IMPL',
+        project_id: 'dsh-proj',
+        mode: 'implement',
+        adapter: 'dsh-cli',
+        profile: 'standard',
+        rework: true,
+        session_id: 'session-dsh-1',
+        base_commit: head,
+        allowed_changes: { modify: ['src/math.mjs'], create: [], delete: [] },
+        verify_commands: [{ name: 'math_test', argv: [realRuntime.node_exe, 'tests/math.test.mjs'] }],
+        prompt: 'Retry and fix add()',
+      }),
+      'utf8'
+    );
+    const r2 = await executeRunOrder(pImpl, { runtime, projectsConfig });
+    assert.equal(r2.record.status, 'verified_ready_to_apply');
+    assert.equal(r2.record.adapter, 'dsh-cli');
+    assert.equal(r2.record.run_attempts[1].usage_source, 'dsh_headless_json');
+  } finally {
+    delete process.env.MOCK_MISSING_CRED;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

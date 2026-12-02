@@ -8,6 +8,7 @@ import {
   readAccountRateLimits,
 } from './account-quota.mjs';
 import { resolveDeepSeekConfig } from './adapters/deepseek-harness.mjs';
+import { resolveDshConfig } from './adapters/dsh-cli.mjs';
 import { getAdapter } from './adapters/index.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
@@ -152,6 +153,11 @@ function collectSecretValues(policy, runtime = null) {
     const dsRaw = process.env[dsVar];
     if (typeof dsRaw === 'string' && dsRaw.trim().length >= 6 && !out.includes(dsRaw.trim())) {
       out.push(dsRaw.trim());
+    }
+    const dshVar = resolveDshConfig(runtime).api_key_env_var;
+    const dshRaw = process.env[dshVar];
+    if (typeof dshRaw === 'string' && dshRaw.trim().length >= 6 && !out.includes(dshRaw.trim())) {
+      out.push(dshRaw.trim());
     }
   }
   return out;
@@ -347,7 +353,14 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
     let auth =
       adapter.id === 'codex-cli'
         ? resolveAuthStrategy({ runtime, order, quotaStatus })
-        : { method: 'api_key', fallback_used: false, env_var: resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var };
+        : {
+            method: 'api_key',
+            fallback_used: false,
+            env_var:
+              adapter.id === 'dsh-cli'
+                ? resolveDshConfig(runtime).api_key_env_var
+                : resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var,
+          };
 
     if (adapter.id === 'codex-cli' && auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
       statusToSet = 'rate_limited';
@@ -973,7 +986,7 @@ export function executeCancelTask(taskId, { runtime }) {
     throw new Error(`Project '${rec.project_id}' lock is held by '${holder.task_id}', not '${rec.task_id}'`);
   }
 
-  const isChildPidAdapter = (rec.adapter || 'codex-cli') === 'codex-cli';
+  const isChildPidAdapter = getAdapter(rec.adapter || 'codex-cli').capabilities.uses_child_pid;
   if (holder.operation !== 'run' || rec.status !== 'running' || !isPidAlive(holder.pid) || (isChildPidAdapter && !holder.codex_pid)) {
     return { cancelled: false, reason: 'no_active_worker', record: rec };
   }

@@ -7,6 +7,7 @@ export function booleanFlag(value, field) {
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEEPSEEK_TIER_DEFAULTS } from './adapters/deepseek-harness.mjs';
+import { DSH_TIER_DEFAULTS } from './adapters/dsh-cli.mjs';
 import { DEFAULT_ADAPTER_ID, normalizeAdapterId } from './adapters/index.mjs';
 import {
   assertValidEffort,
@@ -432,8 +433,13 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
     model = resolveModelAlias(order.model, policy.model_aliases);
   } else if (adapter === 'deepseek-harness' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'deepseek-harness') {
     model = DEEPSEEK_TIER_DEFAULTS[profileName]?.model || 'deepseek-reasoner';
+  } else if (adapter === 'dsh-cli' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'dsh-cli') {
+    model = DSH_TIER_DEFAULTS[profileName]?.model || 'deepseek-reasoner';
   } else {
-    model = modeProfile?.model ?? selectedProfile?.model ?? (adapter === 'deepseek-harness' ? 'deepseek-reasoner' : null);
+    model =
+      modeProfile?.model ??
+      selectedProfile?.model ??
+      (adapter === 'deepseek-harness' || adapter === 'dsh-cli' ? 'deepseek-reasoner' : null);
   }
 
   const rawEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
