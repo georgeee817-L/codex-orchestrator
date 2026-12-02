@@ -638,16 +638,22 @@
     async function saveSecret() {
       const key = document.getElementById('selSecretKey').value;
       const value = document.getElementById('inpSecretVal').value.trim();
-      const res = await fetch('/api/secrets', {
+      const el = document.getElementById('secretMsg');
+      const r = await fetch('/api/secrets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
         body: JSON.stringify({ action: 'set', key, value }),
-      }).then(r => r.json());
-      if (res.ok) {
+      });
+      const res = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+      if (r.ok && res.ok) {
         document.getElementById('inpSecretVal').value = '';
-        document.getElementById('secretMsg').textContent = t('secretSaved')(key);
+        el.style.color = 'var(--ok)';
+        el.textContent = t('secretSaved')(key);
       } else {
-        document.getElementById('secretMsg').textContent = t('secretFail')(res.error);
+        el.style.color = 'var(--err)';
+        el.textContent = r.status === 404
+          ? (LANG === 'en' ? 'Failed (404): please restart `node src/cli.mjs ui` first.' : '保存失败（404）：旧版 UI 进程尚未重启，请先 Ctrl+C 停止再重新运行 node src/cli.mjs ui。')
+          : t('secretFail')(res.error || `HTTP ${r.status}`);
       }
       await refreshAll();
     }

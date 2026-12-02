@@ -218,6 +218,8 @@ export function runDoctor({ runtime, projectsConfig, repoRoot = ORCH_ROOT, plugi
       allow_api_key_fallback: policy.auth.allow_api_key_fallback,
       api_key_env_var: policy.auth.api_key_env_var,
       api_key_env_present: apiKeyEnvPresent,
+      secrets_env_exists: fs.existsSync(path.join(repoRoot, 'config', 'secrets.env')),
+      deepseek_api_key_present: Boolean(process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY.trim().length > 0),
     },
     quota,
     models: {
