@@ -294,16 +294,16 @@
         hTasks: '最近工单与验收证据',
         taskCols: ['Task ID', '项目', '模式', 'Adapter / 模型', '状态', '耗时', '详情'],
         hHostWizard: '多主控宿主接入向导（一键复制给 AI 自动配置）',
-        hAutoPrompt: '⚡ 一键复制给对应 AI 工作台自动完成全部配置',
-        subAutoPrompt: '可选填入你的目标项目 ID 与路径（会自动替换下方占位符），点击右侧按钮复制并直接粘贴到对应 AI 对话框即可。',
+        hAutoPrompt: '⚡ 一键复制给 AI 自动配置（已完整覆盖下方 ①→②→③ 全部 3 步）',
+        subAutoPrompt: '此一键操作已包含「① 审查与执行端鉴权 → ② 项目注册与白名单 → ③ 主控端挂载 MCP」全部 3 个步骤，无需手动逐条操作。可选填入项目 ID 与路径后点击复制，直接粘贴进对应 AI 工作台即可。',
         btnCopyAuto: '一键复制 AI 自动配置指令',
         copiedAuto: '已复制！直接粘贴到对应 AI 工作台即可自动配置',
         btnCopyDaily: '复制日常派单提示词',
         copiedDaily: '已复制日常派单提示词',
-        hFirstTime: '附：3 端配置明细参考（自动配置指令已涵盖以下全部步骤）',
-        hSide1: '① 主控端（Controller MCP 挂载）',
-        hSide2: '② 审查与执行端（Reviewer & Executor 鉴权）',
-        hSide3: '③ 编排器与目标项目（MACA 注册与白名单）',
+        hFirstTime: '附：完整 3 步接入逻辑明细（上方一键指令已全部自动覆盖，仅供核对参考）',
+        hSide1: '① 审查与执行端就绪（Reviewer & Executor）',
+        hSide2: '② 编排器与目标项目（MACA 注册与白名单）',
+        hSide3: '③ 主控端挂载 MCP（Controller 统一掌控双端）',
         hDailyUsage: '二、后续日常使用方法（配置完成后）',
         lblSnippet: '主控端 MCP 配置片段',
         btnCopyCmd: '复制一键命令',
@@ -362,16 +362,16 @@
         hTasks: 'Recent Work Orders & Verification Evidence',
         taskCols: ['Task ID', 'Project', 'Mode', 'Adapter / Model', 'Status', 'Duration', 'Details'],
         hHostWizard: 'Controller Host Setup (One-Click Copy for AI Auto-Setup)',
-        hAutoPrompt: '⚡ One-Click Copy Prompt — Paste into Your AI Workbench to Auto-Configure Everything',
-        subAutoPrompt: 'Optionally enter your target project_id & repo path below to fill placeholders, then copy and paste straight into the AI workbench.',
+        hAutoPrompt: '⚡ One-Click AI Auto-Setup Prompt (Covers ALL 3 Steps ①→②→③ Below)',
+        subAutoPrompt: 'This single one-click prompt already covers all 3 steps (① Reviewer & Executor Auth → ② Project Registry & Whitelist → ③ Controller MCP Mount). Optionally fill project_id & repo path, copy, and paste straight into your AI workbench.',
         btnCopyAuto: 'Copy AI Auto-Setup Prompt',
         copiedAuto: 'Copied! Paste directly into the target AI workbench.',
         btnCopyDaily: 'Copy Daily Task Prompt',
         copiedDaily: 'Daily task prompt copied',
-        hFirstTime: 'Reference: 3-Side Setup Breakdown (All Covered by the Auto-Setup Prompt Above)',
-        hSide1: '① Controller Host (Mount MCP)',
-        hSide2: '② Reviewer & Executor (Roles & Auth)',
-        hSide3: '③ MACA & Target Project (Register & Whitelist)',
+        hFirstTime: 'Reference: Complete 3-Step Flow (Already Automated by the One-Click Prompt Above)',
+        hSide1: '① Reviewer & Executor Auth',
+        hSide2: '② MACA & Target Project Registry',
+        hSide3: '③ Controller Host MCP Mount (Controls Both)',
         hDailyUsage: '2. Ongoing Daily Usage (After Initial Setup)',
         lblSnippet: 'Controller MCP Config Snippet',
         btnCopyCmd: 'Copy Setup Command',
@@ -639,9 +639,9 @@
       document.getElementById('autoSetupPre').textContent = getRenderedAutoPrompt();
       document.getElementById('dailyPromptPre').textContent = getRenderedDailyPrompt();
       const ft = res.first_time || {};
-      const s1 = isEn ? (ft.controller_en || res.steps_en || []) : (ft.controller_zh || res.steps_zh || []);
-      const s2 = isEn ? (ft.workers_en || []) : (ft.workers_zh || []);
-      const s3 = isEn ? (ft.orchestrator_en || []) : (ft.orchestrator_zh || []);
+      const s1 = isEn ? (ft.workers_en || []) : (ft.workers_zh || []);
+      const s2 = isEn ? (ft.orchestrator_en || []) : (ft.orchestrator_zh || []);
+      const s3 = isEn ? (ft.controller_en || res.steps_en || []) : (ft.controller_zh || res.steps_zh || []);
       const daily = isEn ? (res.daily_usage_en || []) : (res.daily_usage_zh || []);
       document.getElementById('stepsSide1').innerHTML = s1.map(s => `<li>${s}</li>`).join('');
       document.getElementById('stepsSide2').innerHTML = s2.map(s => `<li>${s}</li>`).join('');
