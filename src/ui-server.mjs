@@ -9,7 +9,7 @@ import { resolveDshConfig } from './adapters/dsh-cli.mjs';
 import { listAdapters } from './adapters/index.mjs';
 import { BUILTIN_OPENAI_COMPAT_PROVIDERS, resolveOpenAiCompatConfig } from './adapters/openai-compat.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
-import { getQuotaStatus, normalizeRuntimePolicy, resolveRoleBinding, ROLE_PRESETS } from './policy.mjs';
+import { getQuotaStatus, normalizeRuntimePolicy, resolveExecutionProfile, resolveRoleBinding, ROLE_PRESETS } from './policy.mjs';
 import { buildCompactResult, readAttemptDetail } from './summary.mjs';
 import { atomicWriteJson, validateTaskId } from './workspace-manager.mjs';
 
@@ -93,10 +93,48 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
     };
   });
 
+  const activeAdapterRoles = new Map();
+  const addRoleTag = (adapterId, roleLabel) => {
+    if (!adapterId || adapterId === 'controller_self') return;
+    if (!activeAdapterRoles.has(adapterId)) activeAdapterRoles.set(adapterId, []);
+    activeAdapterRoles.get(adapterId).push(roleLabel);
+  };
+  addRoleTag(roles.reviewer?.adapter || 'codex-cli', 'Reviewer');
+  addRoleTag(roles.executor?.adapter || 'codex-cli', 'Executor');
+
+  const resolveTier = (mode, tierName) => {
+    try {
+      const r = resolveExecutionProfile({ runtime, order: { mode, profile: tierName } });
+      return {
+        adapter: r.adapter,
+        provider: r.provider || null,
+        model: r.model || null,
+        reasoning_effort: r.adapter === 'codex-cli' ? r.reasoning_effort : null,
+        timeout_sec: r.timeout_sec,
+      };
+    } catch {
+      return null;
+    }
+  };
+  const roleTiers = {
+    review: {
+      light: resolveTier('review', 'light'),
+      standard: resolveTier('review', 'standard'),
+      deep: resolveTier('review', 'deep'),
+    },
+    implement: {
+      light: resolveTier('implement', 'light'),
+      standard: resolveTier('implement', 'standard'),
+      deep: resolveTier('implement', 'deep'),
+    },
+  };
+
   const adapters = listAdapters().map((a) => {
+    const activeRoles = activeAdapterRoles.get(a.id) || [];
+    const baseMeta = { ...a, active: activeRoles.length > 0, active_roles: activeRoles };
     if (a.id === 'codex-cli') {
       return {
-        ...a,
+        ...baseMeta,
         configured: Boolean(runtime.codex_exe && fs.existsSync(runtime.codex_exe)),
         auth_summary: policy.auth.primary === 'chatgpt' ? 'ChatGPT Plus OAuth' : `API (${policy.auth.api_key_env_var})`,
         api_key_env_var: policy.auth.api_key_env_var,
@@ -105,7 +143,7 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
     }
     if (a.id === 'dsh-cli') {
       return {
-        ...a,
+        ...baseMeta,
         configured: Boolean(dshCfg.dsh_exe && fs.existsSync(dshCfg.dsh_exe)),
         auth_summary: `ENV ${dshCfg.api_key_env_var}`,
         api_key_env_var: dshCfg.api_key_env_var,
@@ -114,7 +152,7 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
     }
     if (a.id === 'claude-code') {
       return {
-        ...a,
+        ...baseMeta,
         configured: Boolean(claudeCfg.claude_exe && fs.existsSync(claudeCfg.claude_exe)),
         auth_summary: `Claude CLI / ${claudeCfg.api_key_env_var}`,
         api_key_env_var: claudeCfg.api_key_env_var,
@@ -123,7 +161,7 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
     }
     if (a.id === 'deepseek-harness') {
       return {
-        ...a,
+        ...baseMeta,
         configured: dsCfg.enabled && isEnvConfigured(dsCfg.api_key_env_var),
         enabled: dsCfg.enabled,
         auth_summary: `ENV ${dsCfg.api_key_env_var}`,
@@ -132,7 +170,7 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
       };
     }
     return {
-      ...a,
+      ...baseMeta,
       configured: compatProviders.some((p) => p.enabled && p.api_key_configured),
       auth_summary: `${compatProviders.filter((p) => p.enabled).length} enabled provider(s)`,
     };
@@ -149,6 +187,7 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
   return {
     brand: 'MACA — Multi-Agent Cooperative Architects',
     roles,
+    role_tiers: roleTiers,
     presets: ROLE_PRESETS,
     adapters,
     openai_compat_providers: compatProviders,
@@ -204,32 +243,60 @@ function buildHostSnippet(host, repoRoot, nodeExe) {
   if (target === 'codex') {
     return {
       host: 'codex',
-      file_hint: '~/.codex/config.toml',
+      title: 'Codex CLI / App (GPT 主控)',
+      file_hint: '~/.codex/config.toml & 项目根目录 AGENTS.md',
       command_hint: 'node scripts/setup.mjs host codex',
+      steps: [
+        '在「角色配方」页选择 gpt-lead-deepseek-exec 或 gpt-lead-deepseek-api 并保存。',
+        '运行 node scripts/setup.mjs host codex 生成 codex-mcp.toml 与 AGENTS.md（或直接复制下方片段写入 ~/.codex/config.toml）。',
+        '确保已注册目标仓库：node scripts/setup.mjs register <project_id> <repo_path> --modes review,implement,integrate。',
+        '重启 Codex 会话，调用 maca_list_projects 确认 MCP 已挂载，即可开始由 GPT 主控派单给执行端。',
+      ],
       snippet: `[mcp_servers.maca]\ncommand = "${escapedNode}"\nargs = ["${escapedAdapter}"]\nstartup_timeout_sec = 30\ntool_timeout_sec = 960\n`,
     };
   }
   if (target === 'claude') {
     return {
       host: 'claude',
-      file_hint: '.mcp.json',
+      title: 'Claude Code (Claude 主控)',
+      file_hint: '项目根目录 .mcp.json & CLAUDE.md',
       command_hint: 'node scripts/setup.mjs host claude',
+      steps: [
+        '在「角色配方」页选择 claude-lead-codex-exec（或自定义角色）并保存。',
+        '在目标项目根目录运行 node scripts/setup.mjs host claude --out <repo_path> 生成 .mcp.json 与 CLAUDE.md。',
+        '确保目标仓库已通过 node scripts/setup.mjs register 完成注册，并配置允许的验证命令。',
+        '重新打开 Claude Code，批准 maca MCP 服务后，执行 maca_list_projects 验证连通。',
+      ],
       snippet: JSON.stringify({ mcpServers: { maca: { command: nodeExe, args: [adapterPath] } } }, null, 2),
     };
   }
   if (target === 'cursor') {
     return {
       host: 'cursor',
-      file_hint: '.cursor/mcp.json',
+      title: 'Cursor (IDE 主控)',
+      file_hint: '项目根目录 .cursor/mcp.json & .cursor/rules/maca.mdc',
       command_hint: 'node scripts/setup.mjs host cursor',
+      steps: [
+        '在「角色配方」页选定 Reviewer 与 Executor 适配器并保存。',
+        '运行 node scripts/setup.mjs host cursor --out <repo_path> 生成 .cursor/mcp.json 与规则文件。',
+        '确认目标仓库已在 MACA 注册表中登记（可在「双端总览」查看已注册项目）。',
+        '在 Cursor Settings → MCP 中刷新并启用 maca，随后在对话中直接调用 maca_* 工具。',
+      ],
       snippet: JSON.stringify({ mcpServers: { maca: { command: nodeExe, args: [adapterPath] } } }, null, 2),
     };
   }
   if (target === 'antigravity') {
     return {
       host: 'antigravity',
+      title: 'Google Antigravity (Gemini 主控)',
       file_hint: '~/.gemini/config/plugins/codex-orchestrator/mcp_config.json',
       command_hint: 'node scripts/setup.mjs host antigravity',
+      steps: [
+        '运行 node scripts/setup.mjs（或 host antigravity）自动渲染插件目录与 SKILL.md。',
+        '在「角色配方」页选择 antigravity-lead-gpt-exec 或 antigravity-lead-deepseek-exec 并保存。',
+        '用 node scripts/setup.mjs register <project_id> <repo_path> 注册项目并运行 node scripts/setup.mjs doctor 检查健康度。',
+        '在 Antigravity 新开对话并确认 Codex Orchestrator 插件已启用，即可使用 /codex-orchestrator 协作流。',
+      ],
       snippet: JSON.stringify({ mcpServers: { 'codex-orchestrator': { command: nodeExe, args: [adapterPath], timeoutSeconds: 960 } } }, null, 2),
     };
   }

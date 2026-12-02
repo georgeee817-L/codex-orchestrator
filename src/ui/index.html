@@ -21,9 +21,16 @@
     .tab.active { background: var(--panel-2); color: var(--text); border-color: var(--border); }
     main { max-width: 1180px; margin: 20px auto; padding: 0 20px 40px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+    .kpi .k-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+    .kpi .k-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
     .card h3 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
-    .big { font-size: 20px; font-weight: 600; margin-bottom: 6px; }
+    .big { font-size: 19px; font-weight: 600; margin-bottom: 6px; }
+    .tier-list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+    .tier-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 6px; background: var(--panel-2); border-radius: 5px; }
+    .tier-row .t-name { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 11px; }
     .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
     .pill.ok { background: rgba(56,193,114,0.16); color: var(--ok); }
     .pill.warn { background: rgba(245,185,66,0.16); color: var(--warn); }
@@ -34,13 +41,19 @@
     th { color: var(--muted); font-weight: 600; }
     button.btn { background: var(--accent); color: #09111f; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
     button.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    button.btn.secondary.active-host { border-color: var(--accent); color: var(--accent); }
     select, input { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
     pre { background: #0a0d12; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; line-height: 1.5; max-height: 360px; }
     .hidden { display: none; }
     .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .between { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     .muted { color: var(--muted); font-size: 12px; }
     .preset-card { cursor: pointer; transition: border-color 0.15s; }
     .preset-card:hover, .preset-card.selected { border-color: var(--accent); }
+    ol.steps { margin: 10px 0 14px; padding-left: 20px; line-height: 1.7; font-size: 13px; color: var(--text); }
+    ol.steps li { margin-bottom: 4px; }
+    .role-explain { font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+    .role-explain strong { color: var(--text); }
   </style>
 </head>
 <body>
@@ -65,16 +78,22 @@
   <main>
     <section id="tab-overview">
       <div class="grid" id="roleCards"></div>
+
       <div class="card" style="margin-top:16px">
-        <h3>适配器与模型就绪度（绝不回显明文 Key）</h3>
+        <div class="between" style="margin-bottom:8px">
+          <h3 style="margin:0">当前接入适配器与模型就绪度（绝不回显明文 Key）</h3>
+          <label class="muted" style="cursor:pointer"><input type="checkbox" id="chkAllAdapters" onchange="renderAdapters()" /> 显示全部内置适配器</label>
+        </div>
         <table>
-          <thead><tr><th>Adapter</th><th>就绪状态</th><th>鉴权方式</th><th>能力特性</th></tr></thead>
+          <thead><tr><th>Adapter</th><th>绑定角色</th><th>就绪状态</th><th>鉴权方式</th><th>能力</th></tr></thead>
           <tbody id="adapterRows"></tbody>
         </table>
       </div>
+
       <div class="card" style="margin-top:16px">
-        <h3>24h 配额统计与已注册项目</h3>
-        <div id="quotaSummary" class="muted" style="margin-bottom:10px"></div>
+        <h3>24h 配额简报</h3>
+        <div class="kpi-grid" id="quotaKpis"></div>
+        <h3 style="margin-top:14px">已注册项目</h3>
         <table>
           <thead><tr><th>Project ID</th><th>允许模式</th><th>隔离目录</th><th>路径</th></tr></thead>
           <tbody id="projectRows"></tbody>
@@ -83,10 +102,35 @@
     </section>
 
     <section id="tab-roles" class="hidden">
+      <div class="card" style="margin-bottom:16px">
+        <h3>三方角色职责说明</h3>
+        <div class="grid">
+          <div class="kpi">
+            <div class="k-label">1. Controller（主控端）</div>
+            <div class="role-explain" style="margin-top:6px">
+              <strong>总控大脑与需求拆解者</strong>（如 Antigravity / Codex / Claude Code / Cursor）。负责与你对齐需求、划分模块白名单、下发工单并决定最终合并，不直接绕过门禁改主仓。
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="k-label">2. Reviewer（审查端）</div>
+            <div class="role-explain" style="margin-top:6px">
+              <strong>独立只读对抗审查者</strong>。负责 Stage 2 架构盲审与 Stage 5 组合 Diff 审查。当主控本身强于执行端时，可选 <code>controller_self</code> 由主控直接自审，避免额外调用。
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="k-label">3. Executor（执行端）</div>
+            <div class="role-explain" style="margin-top:6px">
+              <strong>隔离工作树实现者</strong>（如 DeepSeek Harness / Codex / Claude）。仅在独立 <code>git worktree</code> 内按允许清单编码与返工，所有产出必须通过 M4 基线审计与快照单测才能合入。
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <h3>内置角色配方（一键切换）</h3>
         <div class="grid" id="presetCards"></div>
       </div>
+
       <div class="card" style="margin-top:16px">
         <h3>自定义三角色绑定</h3>
         <div class="grid" style="margin-bottom:14px">
@@ -143,15 +187,25 @@
 
     <section id="tab-hosts" class="hidden">
       <div class="card">
-        <h3>多主控宿主 MCP 接入向导</h3>
-        <div class="row" style="margin-bottom:12px">
-          <button class="btn secondary" onclick="loadHost('codex')">Codex (GPT)</button>
-          <button class="btn secondary" onclick="loadHost('claude')">Claude Code</button>
-          <button class="btn secondary" onclick="loadHost('cursor')">Cursor</button>
-          <button class="btn secondary" onclick="loadHost('antigravity')">Antigravity</button>
+        <h3>多主控宿主接入向导（4 步完成）</h3>
+        <div class="row" style="margin-bottom:14px" id="hostBtns">
+          <button class="btn secondary active-host" data-host="codex" onclick="loadHost('codex')">Codex (GPT)</button>
+          <button class="btn secondary" data-host="claude" onclick="loadHost('claude')">Claude Code</button>
+          <button class="btn secondary" data-host="cursor" onclick="loadHost('cursor')">Cursor</button>
+          <button class="btn secondary" data-host="antigravity" onclick="loadHost('antigravity')">Antigravity</button>
         </div>
-        <div id="hostMeta" class="muted" style="margin-bottom:8px"></div>
-        <pre id="hostSnippet">选择上方宿主查看 MCP 配置片段</pre>
+        <div id="hostTitle" class="big" style="font-size:16px"></div>
+        <div id="hostMeta" class="muted"></div>
+        <ol class="steps" id="hostSteps"></ol>
+        <div class="between" style="margin-bottom:6px">
+          <span class="muted">MCP 配置片段</span>
+          <div class="row">
+            <button class="btn secondary" style="padding:5px 10px;font-size:12px" onclick="copyText(CURRENT_HOST?.command_hint || '', '已复制生成命令')">复制一键命令</button>
+            <button class="btn" style="padding:5px 10px;font-size:12px" onclick="copyText(CURRENT_HOST?.snippet || '', '已复制配置片段')">复制配置片段</button>
+            <span id="copyMsg" class="muted"></span>
+          </div>
+        </div>
+        <pre id="hostSnippet">加载中...</pre>
       </div>
     </section>
   </main>
@@ -159,6 +213,7 @@
   <script>
     const TOKEN = document.querySelector('meta[name="maca-token"]').content;
     let OVERVIEW = null;
+    let CURRENT_HOST = null;
 
     document.querySelectorAll('.tab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -177,6 +232,40 @@
       return 'err';
     }
 
+    function fmtTier(t) {
+      if (!t) return '-';
+      if (t.adapter === 'controller_self') return 'controller_self (主控自审)';
+      const p = t.provider ? `${t.provider}:` : '';
+      const e = t.reasoning_effort ? ` / ${t.reasoning_effort}` : '';
+      return `${p}${t.model || 'default'}${e}`;
+    }
+
+    function renderTierBlock(tiers) {
+      if (!tiers) return '';
+      return `<div class="tier-list">
+        <div class="tier-row"><span class="t-name">Light</span><span>${fmtTier(tiers.light)}</span></div>
+        <div class="tier-row"><span class="t-name">Standard</span><span>${fmtTier(tiers.standard)}</span></div>
+        <div class="tier-row"><span class="t-name">Deep</span><span>${fmtTier(tiers.deep)}</span></div>
+      </div>`;
+    }
+
+    function renderAdapters() {
+      if (!OVERVIEW) return;
+      const showAll = document.getElementById('chkAllAdapters').checked;
+      const list = (OVERVIEW.adapters || []).filter(a => showAll || a.active);
+      document.getElementById('adapterRows').innerHTML = list.length
+        ? list.map(a => `
+          <tr>
+            <td><strong>${a.id}</strong></td>
+            <td>${a.active_roles?.length ? a.active_roles.map(r => `<span class="pill info" style="margin-right:4px">${r}</span>`).join('') : '<span class="muted">未绑定</span>'}</td>
+            <td><span class="pill ${a.configured ? 'ok' : 'warn'}">${a.configured ? 'Ready' : 'Not Configured'}</span></td>
+            <td>${a.auth_summary || ''} ${a.api_key_env_var ? '(' + (a.api_key_configured ? 'ENV OK' : 'ENV Missing') + ')' : ''}</td>
+            <td class="muted">${a.capabilities.supports_resume ? 'resume ' : ''}${a.capabilities.supports_native_sandbox ? 'sandbox ' : ''}${a.capabilities.uses_child_pid ? 'pid' : 'http'}</td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5" class="muted">当前所有角色均由主控自审或未绑定外部适配器</td></tr>';
+    }
+
     async function refreshAll() {
       const [ov, tk] = await Promise.all([
         fetch('/api/overview').then(r => r.json()),
@@ -187,28 +276,43 @@
       document.getElementById('statusBadge').className = 'pill ' + (ov.quota?.in_cooldown ? 'warn' : 'ok');
 
       const r = ov.roles || {};
+      const rt = ov.role_tiers || {};
       document.getElementById('roleCards').innerHTML = `
-        <div class="card"><h3>Controller 主控</h3><div class="big">${r.controller || 'antigravity'}</div><div class="muted">Preset: ${r.preset || 'custom'}</div></div>
-        <div class="card"><h3>Reviewer 审查</h3><div class="big">${r.reviewer?.adapter || 'codex-cli'}</div><div class="muted">${r.reviewer?.model || 'default / self'}</div></div>
-        <div class="card"><h3>Executor 执行</h3><div class="big">${r.executor?.adapter || 'codex-cli'}</div><div class="muted">${r.executor?.provider ? r.executor.provider + ' / ' : ''}${r.executor?.model || 'profile default'}</div></div>
+        <div class="card">
+          <h3>Controller 主控</h3>
+          <div class="big">${r.controller || 'antigravity'}</div>
+          <div class="muted">当前配方: <strong>${r.preset || 'custom'}</strong></div>
+          <div class="muted" style="margin-top:8px">负责规划拆解、工单派发与最终集成确认</div>
+        </div>
+        <div class="card">
+          <h3>Reviewer 审查 · 使用强度</h3>
+          <div class="big">${r.reviewer?.adapter || 'codex-cli'}</div>
+          ${renderTierBlock(rt.review)}
+        </div>
+        <div class="card">
+          <h3>Executor 执行 · 使用强度</h3>
+          <div class="big">${r.executor?.adapter || 'codex-cli'}</div>
+          ${renderTierBlock(rt.implement)}
+        </div>
       `;
 
       document.getElementById('selController').value = r.controller || 'antigravity';
       document.getElementById('selReviewer').value = r.reviewer?.adapter || 'codex-cli';
       document.getElementById('selExecutor').value = r.executor?.adapter || 'codex-cli';
 
-      document.getElementById('adapterRows').innerHTML = (ov.adapters || []).map(a => `
-        <tr>
-          <td><strong>${a.id}</strong></td>
-          <td><span class="pill ${a.configured ? 'ok' : 'warn'}">${a.configured ? 'Ready' : 'Not Configured'}</span></td>
-          <td>${a.auth_summary || ''} ${a.api_key_env_var ? '(' + (a.api_key_configured ? 'ENV OK' : 'ENV Missing') + ')' : ''}</td>
-          <td class="muted">${a.capabilities.supports_resume ? 'resume ' : ''}${a.capabilities.supports_native_sandbox ? 'sandbox ' : ''}${a.capabilities.uses_child_pid ? 'pid' : 'http'}</td>
-        </tr>
-      `).join('');
+      renderAdapters();
 
       const q = ov.quota?.totals_24h || {};
-      document.getElementById('quotaSummary').textContent =
-        `24h 运行: ${q.runs || 0} 次 | Deep: ${q.deep_runs || 0} 次 | Input: ${(q.input_tokens || 0).toLocaleString()} | Cached: ${(q.cached_input_tokens || 0).toLocaleString()} | Output: ${(q.output_tokens || 0).toLocaleString()}`;
+      const cs = ov.quota?.cache_stats_24h || {};
+      const hitRate = cs.cached_share != null ? (cs.cached_share * 100).toFixed(1) + '%' : '-';
+      const totalTok = (q.input_tokens || 0) + (q.output_tokens || 0);
+      const tokDisplay = totalTok >= 1_000_000 ? (totalTok / 1_000_000).toFixed(2) + 'M' : totalTok >= 1000 ? (totalTok / 1000).toFixed(1) + 'K' : String(totalTok);
+      document.getElementById('quotaKpis').innerHTML = `
+        <div class="kpi"><div class="k-label">24h 运行次数</div><div class="k-val">${q.runs || 0}</div></div>
+        <div class="kpi"><div class="k-label">Deep 额度已用</div><div class="k-val">${q.deep_runs || 0}</div></div>
+        <div class="kpi"><div class="k-label">缓存命中率</div><div class="k-val" style="color:var(--ok)">${hitRate}</div></div>
+        <div class="kpi"><div class="k-label">24h 总 Token</div><div class="k-val">${tokDisplay}</div></div>
+      `;
 
       document.getElementById('projectRows').innerHTML = (ov.projects || []).map(p => `
         <tr><td><strong>${p.project_id}</strong></td><td>${p.allowed_modes.join(', ')}</td><td>${p.shared_readonly_dirs.join(', ') || '-'}</td><td class="muted">${p.root_path}</td></tr>
@@ -269,9 +373,23 @@
     }
 
     async function loadHost(host) {
+      document.querySelectorAll('#hostBtns button').forEach(b => b.classList.toggle('active-host', b.dataset.host === host));
       const res = await fetch('/api/hosts/' + encodeURIComponent(host)).then(r => r.json());
-      document.getElementById('hostMeta').textContent = `目标文件: ${res.file_hint}  |  一键生成命令: ${res.command_hint}`;
+      CURRENT_HOST = res;
+      document.getElementById('hostTitle').textContent = res.title || host;
+      document.getElementById('hostMeta').textContent = `目标文件: ${res.file_hint}  |  一键命令: ${res.command_hint}`;
+      document.getElementById('hostSteps').innerHTML = (res.steps || []).map(s => `<li>${s}</li>`).join('');
       document.getElementById('hostSnippet').textContent = res.snippet;
+      document.getElementById('copyMsg').textContent = '';
+    }
+
+    async function copyText(text, label) {
+      try {
+        await navigator.clipboard.writeText(text);
+        document.getElementById('copyMsg').textContent = label;
+      } catch {
+        document.getElementById('copyMsg').textContent = '复制失败，请手动选中复制';
+      }
     }
 
     refreshAll();
