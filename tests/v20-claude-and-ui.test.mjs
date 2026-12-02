@@ -212,6 +212,9 @@ test('V20.4: local MACA UI server enforces loopback token auth, never leaks API 
     assert.equal(hostRes.status, 200);
     const hostJson = await hostRes.json();
     assert.ok(hostJson.snippet.includes('[mcp_servers.maca]'));
+    assert.ok(hostJson.auto_setup_prompt_zh.includes('<PROJECT_ID>'));
+    assert.ok(hostJson.auto_setup_prompt_en.includes('<REPO_PATH>'));
+    assert.ok(hostJson.daily_prompt_zh.includes('maca_implement'));
   } finally {
     if (prevSecret === undefined) delete process.env.DEEPSEEK_API_KEY;
     else process.env.DEEPSEEK_API_KEY = prevSecret;

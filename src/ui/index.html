@@ -612,13 +612,22 @@
     function getRenderedAutoPrompt() {
       if (!CURRENT_HOST) return '';
       const raw = LANG === 'en' ? CURRENT_HOST.auto_setup_prompt_en : CURRENT_HOST.auto_setup_prompt_zh;
-      return applyProjectPlaceholders(raw);
+      if (raw && raw.trim()) return applyProjectPlaceholders(raw);
+      // Fallback if the running ui-server process predates auto_setup_prompt fields
+      const fallback = LANG === 'en'
+        ? `Please set up MACA on ${CURRENT_HOST.title_en || CURRENT_HOST.host}:\n1. Run: ${CURRENT_HOST.command_hint}\n2. Register project <PROJECT_ID> at <REPO_PATH>\n3. MCP config (${CURRENT_HOST.file_hint}):\n${CURRENT_HOST.snippet || ''}`
+        : `请帮我自动配置 MACA（宿主：${CURRENT_HOST.title_zh || CURRENT_HOST.host}）：\n1. 运行：${CURRENT_HOST.command_hint}\n2. 注册目标项目 <PROJECT_ID>（路径：<REPO_PATH>）\n3. MCP 配置（${CURRENT_HOST.file_hint}）：\n${CURRENT_HOST.snippet || ''}`;
+      return applyProjectPlaceholders(fallback);
     }
 
     function getRenderedDailyPrompt() {
       if (!CURRENT_HOST) return '';
       const raw = LANG === 'en' ? CURRENT_HOST.daily_prompt_en : CURRENT_HOST.daily_prompt_zh;
-      return applyProjectPlaceholders(raw);
+      if (raw && raw.trim()) return applyProjectPlaceholders(raw);
+      const fallback = LANG === 'en'
+        ? `Act as MACA controller for project <PROJECT_ID>: call maca_list_projects -> maca_review -> maca_implement -> maca_apply -> maca_integrate.`
+        : `请作为 MACA 主控完成项目 <PROJECT_ID> 的任务：依次执行 maca_list_projects → maca_review → maca_implement → maca_apply → maca_integrate。`;
+      return applyProjectPlaceholders(fallback);
     }
 
     function renderHostView() {
@@ -656,9 +665,30 @@
         if (a) a.textContent = m;
         if (b) b.textContent = m;
       };
+      if (!text || !text.trim()) {
+        msg(LANG === 'en' ? 'Nothing to copy — please restart `node src/cli.mjs ui` and refresh.' : '内容为空，请重启 `node src/cli.mjs ui` 后刷新页面。');
+        return;
+      }
       try {
-        await navigator.clipboard.writeText(text);
-        msg(label);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          msg(label);
+          return;
+        }
+      } catch {
+        // Fall through to execCommand fallback
+      }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        msg(ok ? label : t('copyFail'));
       } catch {
         msg(t('copyFail'));
       }
