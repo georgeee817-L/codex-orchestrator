@@ -234,11 +234,86 @@ function listRecentTasks(stateDir, limit = 30) {
   return items.slice(0, Math.max(1, Math.min(100, Number(limit) || 30)));
 }
 
-function buildHostSnippet(host, repoRoot, nodeExe) {
+function buildHostSnippet(host, repoRoot, nodeExe, roles = null) {
   const target = String(host || '').trim().toLowerCase();
   const adapterPath = path.join(repoRoot, 'src', 'mcp-adapter.mjs');
   const escapedNode = nodeExe.replace(/\\/g, '\\\\');
   const escapedAdapter = adapterPath.replace(/\\/g, '\\\\');
+  const revAdapter = roles?.reviewer?.adapter || 'codex-cli';
+  const execAdapter = roles?.executor?.adapter || 'codex-cli';
+  const presetName = roles?.preset || 'custom';
+
+  const makeAutoSetupPrompts = ({ hostLabelZh, hostLabelEn, mountStepZh, mountStepEn, restartZh, restartEn }) => {
+    const autoZh = [
+      `请你帮我自动完成 MACA（Multi-Agent Cooperative Architects）在「${hostLabelZh}」上的全部接入配置，并逐步验证每一步结果（不要在日志中打印任何 API Key 明文）：`,
+      ``,
+      `【环境与路径】`,
+      `- MACA 仓库目录：${repoRoot}`,
+      `- Node 可执行文件：${nodeExe}`,
+      `- MCP 服务入口：${adapterPath}`,
+      `- 当前角色配方：${presetName}（Reviewer=${revAdapter}，Executor=${execAdapter}）`,
+      `- 目标业务项目：<PROJECT_ID>（路径：<REPO_PATH>）`,
+      ``,
+      `【请依次自动执行】`,
+      `1. 主控端挂载（Controller）：${mountStepZh}`,
+      `2. 审查/执行端检查（Reviewer & Executor）：`,
+      `   - 若使用 codex-cli，执行 codex login status 确认登录状态；`,
+      `   - 若使用 dsh-cli / openai-compat / deepseek-harness，仅检查对应环境变量（如 DEEPSEEK_API_KEY）是否已存在，若缺失请提醒我设置；不要打印密钥值。`,
+      `3. 编排器与目标项目注册（MACA）：`,
+      `   - 在 ${repoRoot} 运行：`,
+      `     "${nodeExe}" scripts/setup.mjs register <PROJECT_ID> "<REPO_PATH>" --modes review,implement,integrate --bin "${nodeExe}"`,
+      `   - 检查 ${repoRoot}\\config\\projects.json 中 <PROJECT_ID> 的 mcp_check_argv，帮我把该项目常用的测试命令登记进去。`,
+      `   - 运行 "${nodeExe}" scripts/setup.mjs doctor，确认返回 health: "ok"。`,
+      `4. 完成后向我汇报：已修改的文件列表、doctor 检查结果，以及提醒我「${restartZh}」后调用 maca_list_projects 完成最终验证。`,
+    ].join('\n');
+
+    const autoEn = [
+      `Please automatically set up MACA (Multi-Agent Cooperative Architects) on "${hostLabelEn}" and verify each step (never print or log any plaintext API keys):`,
+      ``,
+      `[Environment & Paths]`,
+      `- MACA Repo: ${repoRoot}`,
+      `- Node Executable: ${nodeExe}`,
+      `- MCP Server Entry: ${adapterPath}`,
+      `- Active Role Preset: ${presetName} (Reviewer=${revAdapter}, Executor=${execAdapter})`,
+      `- Target Project: <PROJECT_ID> (Path: <REPO_PATH>)`,
+      ``,
+      `[Steps to Execute Automatically]`,
+      `1. Controller Host Setup: ${mountStepEn}`,
+      `2. Reviewer & Executor Auth Check:`,
+      `   - If using codex-cli, run codex login status to verify login;`,
+      `   - If using dsh-cli / openai-compat / deepseek-harness, check only whether the required env var (e.g. DEEPSEEK_API_KEY) is set; remind me if missing without printing its value.`,
+      `3. MACA Project Registration:`,
+      `   - In ${repoRoot}, run:`,
+      `     "${nodeExe}" scripts/setup.mjs register <PROJECT_ID> "<REPO_PATH>" --modes review,implement,integrate --bin "${nodeExe}"`,
+      `   - Inspect ${repoRoot}\\config\\projects.json and add the project's approved test commands to mcp_check_argv.`,
+      `   - Run "${nodeExe}" scripts/setup.mjs doctor and confirm health is "ok".`,
+      `4. Report the modified files, doctor status, and remind me to "${restartEn}" and call maca_list_projects to finish verification.`,
+    ].join('\n');
+
+    const dailyZh = [
+      `请作为 MACA 主控，通过 maca MCP 服务协同完成项目 <PROJECT_ID> 的本次任务：<在这里写你的需求>`,
+      ``,
+      `要求严格按 5 阶段交付门禁执行：`,
+      `1. 先调用 maca_list_projects 确认 <PROJECT_ID> 配置与白名单命令。`,
+      `2. 如有架构或边界风险，先调用 maca_review（compact: true）做只读审查（若返回 controller_self_review 则由你直接完成只读审查）。`,
+      `3. 将改动拆分为 1–4 个文件的模块工单，调用 maca_implement（compact: true）在隔离 worktree 中实现并跑通 M4 快照验收。`,
+      `4. 仅在 status === "verified_ready_to_apply" 时调用 maca_apply 合入主仓。`,
+      `5. 全部模块合入后调用 maca_integrate 运行跨模块集成门禁，确认 candidate_digest 通过后汇报结果，并调用 maca_cleanup 清理工作树。`,
+    ].join('\n');
+
+    const dailyEn = [
+      `Act as the MACA controller using the maca MCP server to deliver this task for project <PROJECT_ID>: <DESCRIBE YOUR TASK HERE>`,
+      ``,
+      `Follow the 5-stage delivery gate strictly:`,
+      `1. Call maca_list_projects to confirm <PROJECT_ID> settings and approved check commands.`,
+      `2. For design/contract risk, call maca_review (compact: true) — if controller_self_review is returned, perform the read-only review directly.`,
+      `3. Dispatch scoped 1–4 file work orders via maca_implement (compact: true) in isolated worktrees with M4 snapshot verification.`,
+      `4. Call maca_apply only when status === "verified_ready_to_apply".`,
+      `5. Run maca_integrate across combined modules, verify confirmed candidate_digest, report results, and run maca_cleanup.`,
+    ].join('\n');
+
+    return { auto_setup_prompt_zh: autoZh, auto_setup_prompt_en: autoEn, daily_prompt_zh: dailyZh, daily_prompt_en: dailyEn };
+  };
 
   const sharedSide2Zh = [
     '在「角色配方」页选定三方角色组合（如 gpt-lead-deepseek-exec / antigravity-lead-gpt-exec）并点击保存。',
@@ -294,6 +369,14 @@ function buildHostSnippet(host, repoRoot, nodeExe) {
       steps: side1Zh,
       steps_zh: side1Zh,
       steps_en: side1En,
+      ...makeAutoSetupPrompts({
+        hostLabelZh: 'Codex CLI / App (GPT 主控)',
+        hostLabelEn: 'Codex CLI / App (GPT Controller)',
+        mountStepZh: `运行 "${nodeExe}" "${path.join(repoRoot, 'scripts', 'setup.mjs')}" host codex 生成 codex-mcp.toml 与 AGENTS.md，将 [mcp_servers.maca] 合并写入 ~/.codex/config.toml（不要覆盖我原有配置），并将 AGENTS.md 复制到 <REPO_PATH>。`,
+        mountStepEn: `Run "${nodeExe}" "${path.join(repoRoot, 'scripts', 'setup.mjs')}" host codex, merge [mcp_servers.maca] into ~/.codex/config.toml without removing existing settings, and copy AGENTS.md into <REPO_PATH>.`,
+        restartZh: '重启 Codex 会话',
+        restartEn: 'restart Codex',
+      }),
       first_time: {
         controller_zh: side1Zh,
         controller_en: side1En,
@@ -328,6 +411,14 @@ function buildHostSnippet(host, repoRoot, nodeExe) {
       steps: side1Zh,
       steps_zh: side1Zh,
       steps_en: side1En,
+      ...makeAutoSetupPrompts({
+        hostLabelZh: 'Claude Code (Claude 主控)',
+        hostLabelEn: 'Claude Code (Claude Controller)',
+        mountStepZh: `运行 "${nodeExe}" "${path.join(repoRoot, 'scripts', 'setup.mjs')}" host claude --out "<REPO_PATH>" 生成 .mcp.json 与 CLAUDE.md（如文件已存在请安全合并 maca 条目）。`,
+        mountStepEn: `Run "${nodeExe}" "${path.join(repoRoot, 'scripts', 'setup.mjs')}" host claude --out "<REPO_PATH>" to generate/merge .mcp.json and CLAUDE.md.`,
+        restartZh: '重新打开 Claude Code 并批准 maca MCP',
+        restartEn: 'reopen Claude Code and approve maca MCP',
+      }),
       first_time: {
         controller_zh: side1Zh,
         controller_en: side1En,
@@ -362,6 +453,14 @@ function buildHostSnippet(host, repoRoot, nodeExe) {
       steps: side1Zh,
       steps_zh: side1Zh,
       steps_en: side1En,
+      ...makeAutoSetupPrompts({
+        hostLabelZh: 'Cursor (IDE 主控)',
+        hostLabelEn: 'Cursor (IDE Controller)',
+        mountStepZh: `运行 "${nodeExe}" "${path.join(repoRoot, 'scripts', 'setup.mjs')}" host cursor --out "<REPO_PATH>" 生成/合并 .cursor/mcp.json 与 .cursor/rules/maca.mdc。`,
+        mountStepEn: `Run "${nodeExe}" "${path.join(repoRoot, 'scripts', 'setup.mjs')}" host cursor --out "<REPO_PATH>" to generate/merge .cursor/mcp.json and .cursor/rules/maca.mdc.`,
+        restartZh: '在 Cursor Settings → MCP 中刷新启用 maca',
+        restartEn: 'refresh and enable maca in Cursor Settings → MCP',
+      }),
       first_time: {
         controller_zh: side1Zh,
         controller_en: side1En,
@@ -396,6 +495,14 @@ function buildHostSnippet(host, repoRoot, nodeExe) {
       steps: side1Zh,
       steps_zh: side1Zh,
       steps_en: side1En,
+      ...makeAutoSetupPrompts({
+        hostLabelZh: 'Google Antigravity (Gemini 主控)',
+        hostLabelEn: 'Google Antigravity (Gemini Controller)',
+        mountStepZh: `在 ${repoRoot} 运行 "${nodeExe}" scripts/setup.mjs 自动渲染并安装 Antigravity 插件与最新 SKILL.md。`,
+        mountStepEn: `In ${repoRoot}, run "${nodeExe}" scripts/setup.mjs to render and install the Antigravity plugin and latest SKILL.md.`,
+        restartZh: '在 Antigravity 新开对话并确认插件已开启',
+        restartEn: 'open a new Antigravity conversation with the plugin enabled',
+      }),
       first_time: {
         controller_zh: side1Zh,
         controller_en: side1En,
@@ -476,7 +583,8 @@ export async function startUiServer({
       const hostMatch = pathname.match(/^\/api\/hosts\/([^/]+)$/);
       if (req.method === 'GET' && hostMatch) {
         const { rt } = getLiveConfig();
-        const snippet = buildHostSnippet(decodeURIComponent(hostMatch[1]), repoRoot, rt.node_exe || process.execPath);
+        const roles = resolveRoleBinding(rt);
+        const snippet = buildHostSnippet(decodeURIComponent(hostMatch[1]), repoRoot, rt.node_exe || process.execPath, roles);
         return sendJson(res, 200, snippet);
       }
 

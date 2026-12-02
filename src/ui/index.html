@@ -177,10 +177,28 @@
           <button class="btn secondary" data-host="cursor" onclick="loadHost('cursor')">Cursor</button>
           <button class="btn secondary" data-host="antigravity" onclick="loadHost('antigravity')">Antigravity</button>
         </div>
-        <div id="hostTitle" class="big" style="font-size:19px"></div>
+        <div id="hostTitle" class="big" style="font-size:20px"></div>
         <div id="hostMeta" class="muted" style="margin-bottom:14px"></div>
 
-        <h3 id="hFirstTime" style="margin-top:6px;color:var(--accent)"></h3>
+        <div class="kpi" style="border-color:var(--accent);margin-bottom:16px">
+          <div class="between" style="margin-bottom:10px">
+            <div>
+              <div class="k-label" id="hAutoPrompt" style="color:var(--accent);font-size:14px"></div>
+              <div class="muted" id="subAutoPrompt" style="margin-top:3px"></div>
+            </div>
+            <div class="row">
+              <button class="btn" id="btnCopyAuto" onclick="copyText(getRenderedAutoPrompt(), t('copiedAuto'))"></button>
+              <span id="copyAutoMsg" class="muted"></span>
+            </div>
+          </div>
+          <div class="grid" style="margin-bottom:10px">
+            <input id="inpProjId" placeholder="project_id (optional, e.g. mini-ledger)" oninput="renderHostView()" />
+            <input id="inpRepoPath" placeholder="repo path (optional, e.g. D:\my-app)" oninput="renderHostView()" />
+          </div>
+          <pre id="autoSetupPre" style="margin:0;max-height:280px">...</pre>
+        </div>
+
+        <h3 id="hFirstTime" style="margin-top:6px;color:var(--muted)"></h3>
         <div class="grid" style="margin-bottom:16px">
           <div class="kpi">
             <div class="k-label" id="hSide1"></div>
@@ -200,7 +218,7 @@
           <span class="muted" id="lblSnippet"></span>
           <div class="row">
             <button class="btn secondary" id="btnCopyCmd" style="padding:6px 12px;font-size:13px" onclick="copyText(CURRENT_HOST?.command_hint || '', t('copiedCmd'))"></button>
-            <button class="btn" id="btnCopySnip" style="padding:6px 12px;font-size:13px" onclick="copyText(CURRENT_HOST?.snippet || '', t('copiedSnip'))"></button>
+            <button class="btn secondary" id="btnCopySnip" style="padding:6px 12px;font-size:13px" onclick="copyText(CURRENT_HOST?.snippet || '', t('copiedSnip'))"></button>
             <span id="copyMsg" class="muted"></span>
           </div>
         </div>
@@ -208,8 +226,12 @@
       </div>
 
       <div class="card" style="margin-top:16px">
-        <h3 id="hDailyUsage" style="color:var(--ok)"></h3>
-        <ol class="steps" id="dailySteps" style="margin-bottom:0"></ol>
+        <div class="between" style="margin-bottom:10px">
+          <h3 id="hDailyUsage" style="margin:0;color:var(--ok)"></h3>
+          <button class="btn secondary" id="btnCopyDaily" style="padding:6px 12px;font-size:13px" onclick="copyText(getRenderedDailyPrompt(), t('copiedDaily'))"></button>
+        </div>
+        <ol class="steps" id="dailySteps" style="margin-bottom:12px"></ol>
+        <pre id="dailyPromptPre" style="margin:0;max-height:220px">...</pre>
       </div>
     </section>
   </main>
@@ -271,8 +293,14 @@
         saveFail: (e) => `保存失败: ${e}`,
         hTasks: '最近工单与验收证据',
         taskCols: ['Task ID', '项目', '模式', 'Adapter / 模型', '状态', '耗时', '详情'],
-        hHostWizard: '多主控宿主接入向导（首次 3 端接入 + 后续日常使用）',
-        hFirstTime: '一、首次接入全流程（3 端一次性配置）',
+        hHostWizard: '多主控宿主接入向导（一键复制给 AI 自动配置）',
+        hAutoPrompt: '⚡ 一键复制给对应 AI 工作台自动完成全部配置',
+        subAutoPrompt: '可选填入你的目标项目 ID 与路径（会自动替换下方占位符），点击右侧按钮复制并直接粘贴到对应 AI 对话框即可。',
+        btnCopyAuto: '一键复制 AI 自动配置指令',
+        copiedAuto: '已复制！直接粘贴到对应 AI 工作台即可自动配置',
+        btnCopyDaily: '复制日常派单提示词',
+        copiedDaily: '已复制日常派单提示词',
+        hFirstTime: '附：3 端配置明细参考（自动配置指令已涵盖以下全部步骤）',
         hSide1: '① 主控端（Controller MCP 挂载）',
         hSide2: '② 审查与执行端（Reviewer & Executor 鉴权）',
         hSide3: '③ 编排器与目标项目（MACA 注册与白名单）',
@@ -333,8 +361,14 @@
         saveFail: (e) => `Save failed: ${e}`,
         hTasks: 'Recent Work Orders & Verification Evidence',
         taskCols: ['Task ID', 'Project', 'Mode', 'Adapter / Model', 'Status', 'Duration', 'Details'],
-        hHostWizard: 'Controller Host Setup Guide (First-Time 3-Side Setup + Daily Usage)',
-        hFirstTime: '1. First-Time Setup (All 3 Sides Once)',
+        hHostWizard: 'Controller Host Setup (One-Click Copy for AI Auto-Setup)',
+        hAutoPrompt: '⚡ One-Click Copy Prompt — Paste into Your AI Workbench to Auto-Configure Everything',
+        subAutoPrompt: 'Optionally enter your target project_id & repo path below to fill placeholders, then copy and paste straight into the AI workbench.',
+        btnCopyAuto: 'Copy AI Auto-Setup Prompt',
+        copiedAuto: 'Copied! Paste directly into the target AI workbench.',
+        btnCopyDaily: 'Copy Daily Task Prompt',
+        copiedDaily: 'Daily task prompt copied',
+        hFirstTime: 'Reference: 3-Side Setup Breakdown (All Covered by the Auto-Setup Prompt Above)',
         hSide1: '① Controller Host (Mount MCP)',
         hSide2: '② Reviewer & Executor (Roles & Auth)',
         hSide3: '③ MACA & Target Project (Register & Whitelist)',
@@ -389,6 +423,10 @@
       document.getElementById('hTasks').textContent = t('hTasks');
       document.getElementById('taskThead').innerHTML = t('taskCols').map(c => `<th>${c}</th>`).join('');
       document.getElementById('hHostWizard').textContent = t('hHostWizard');
+      document.getElementById('hAutoPrompt').textContent = t('hAutoPrompt');
+      document.getElementById('subAutoPrompt').textContent = t('subAutoPrompt');
+      document.getElementById('btnCopyAuto').textContent = t('btnCopyAuto');
+      document.getElementById('btnCopyDaily').textContent = t('btnCopyDaily');
       document.getElementById('hFirstTime').textContent = t('hFirstTime');
       document.getElementById('hSide1').textContent = t('hSide1');
       document.getElementById('hSide2').textContent = t('hSide2');
@@ -562,12 +600,35 @@
       document.getElementById('detailPre').textContent = JSON.stringify(res, null, 2);
     }
 
+    function applyProjectPlaceholders(text) {
+      const pid = (document.getElementById('inpProjId')?.value || '').trim();
+      const rp = (document.getElementById('inpRepoPath')?.value || '').trim();
+      let out = text || '';
+      if (pid) out = out.split('<PROJECT_ID>').join(pid);
+      if (rp) out = out.split('<REPO_PATH>').join(rp);
+      return out;
+    }
+
+    function getRenderedAutoPrompt() {
+      if (!CURRENT_HOST) return '';
+      const raw = LANG === 'en' ? CURRENT_HOST.auto_setup_prompt_en : CURRENT_HOST.auto_setup_prompt_zh;
+      return applyProjectPlaceholders(raw);
+    }
+
+    function getRenderedDailyPrompt() {
+      if (!CURRENT_HOST) return '';
+      const raw = LANG === 'en' ? CURRENT_HOST.daily_prompt_en : CURRENT_HOST.daily_prompt_zh;
+      return applyProjectPlaceholders(raw);
+    }
+
     function renderHostView() {
       if (!CURRENT_HOST) return;
       const res = CURRENT_HOST;
       const isEn = LANG === 'en';
       document.getElementById('hostTitle').textContent = isEn ? (res.title_en || res.title) : (res.title_zh || res.title);
       document.getElementById('hostMeta').textContent = t('metaLine')(res.file_hint, res.command_hint);
+      document.getElementById('autoSetupPre').textContent = getRenderedAutoPrompt();
+      document.getElementById('dailyPromptPre').textContent = getRenderedDailyPrompt();
       const ft = res.first_time || {};
       const s1 = isEn ? (ft.controller_en || res.steps_en || []) : (ft.controller_zh || res.steps_zh || []);
       const s2 = isEn ? (ft.workers_en || []) : (ft.workers_zh || []);
@@ -589,11 +650,17 @@
     }
 
     async function copyText(text, label) {
+      const msg = (m) => {
+        const a = document.getElementById('copyAutoMsg');
+        const b = document.getElementById('copyMsg');
+        if (a) a.textContent = m;
+        if (b) b.textContent = m;
+      };
       try {
         await navigator.clipboard.writeText(text);
-        document.getElementById('copyMsg').textContent = label;
+        msg(label);
       } catch {
-        document.getElementById('copyMsg').textContent = t('copyFail');
+        msg(t('copyFail'));
       }
     }
 
