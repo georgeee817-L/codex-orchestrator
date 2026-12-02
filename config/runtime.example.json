@@ -77,6 +77,9 @@
     "sol-6.2": "gpt-6.2-sol",
     "astra-6.2": "gpt-6.2-astra"
   },
+  "roles": {
+    "preset": "antigravity-lead-gpt-exec"
+  },
   "adapters": {
     "dsh_cli": {
       "dsh_exe": "<OPTIONAL_PATH_TO_DSH_CMD>",
@@ -87,6 +90,30 @@
         "deepseek-chat",
         "deepseek-reasoner"
       ]
+    },
+    "openai_compat": {
+      "default_provider": "deepseek",
+      "providers": {
+        "deepseek": {
+          "enabled": false,
+          "base_url": "https://api.deepseek.com",
+          "api_key_env_var": "DEEPSEEK_API_KEY",
+          "allowed_models": [
+            "deepseek-chat",
+            "deepseek-reasoner"
+          ]
+        },
+        "qwen": {
+          "enabled": false,
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "api_key_env_var": "DASHSCOPE_API_KEY",
+          "allowed_models": [
+            "qwen-plus",
+            "qwen3-coder-plus",
+            "qwen-max"
+          ]
+        }
+      }
     },
     "deepseek_harness": {
       "enabled": false,

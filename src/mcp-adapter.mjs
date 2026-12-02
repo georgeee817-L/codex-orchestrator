@@ -70,7 +70,8 @@ const TOOLS = [
         base_commit: { type: 'string', description: 'Optional commit SHA; defaults to current project HEAD.' },
         session_id: { type: 'string', description: 'Optional Codex thread_id to resume when rework=true.' },
         rework: { type: 'boolean', description: 'Set true to resume/rework an existing review task.' },
-        adapter: { type: 'string', enum: ['codex-cli', 'dsh-cli', 'deepseek-harness'], description: 'Optional worker adapter override (default comes from profile or codex-cli).' },
+        adapter: { type: 'string', enum: ['codex-cli', 'dsh-cli', 'deepseek-harness', 'openai-compat'], description: 'Optional worker adapter override (default comes from roles/profile or codex-cli).' },
+        provider: { type: 'string', description: 'Optional provider name when adapter="openai-compat" (e.g. deepseek, qwen, glm, ollama).' },
         profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Review-layer routing profile (light/standard=gpt-6.2-astra/medium, deep=gpt-6.2-astra/high [high-stakes blind/red-team reviews; subject to 24h deep budget cap]). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (Astra + xhigh, or max on any model) require local CLI approval.' },
@@ -121,7 +122,8 @@ const TOOLS = [
         session_id: { type: 'string' },
         rework: { type: 'boolean' },
         max_code_retries: { type: 'integer' },
-        adapter: { type: 'string', enum: ['codex-cli', 'dsh-cli', 'deepseek-harness'], description: 'Optional worker adapter override (default comes from profile or codex-cli).' },
+        adapter: { type: 'string', enum: ['codex-cli', 'dsh-cli', 'deepseek-harness', 'openai-compat'], description: 'Optional worker adapter override (default comes from roles/profile or codex-cli).' },
+        provider: { type: 'string', description: 'Optional provider name when adapter="openai-compat" (e.g. deepseek, qwen, glm, ollama).' },
         profile: { type: 'string', enum: ['light', 'standard', 'deep'], description: 'Execution-layer routing profile (light=gpt-6.2-sol/high, standard=gpt-6.2-sol/xhigh [default workhorse, 500k ctx], deep=gpt-6.2-astra/medium [strictly restricted to stubborn root-cause or kernel concurrency/rollback bugs; subject to 24h deep budget cap]). Explicit model/reasoning_effort/timeout_sec override profile defaults.' },
         model: { type: 'string', description: 'Optional Codex model slug (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna, or any slug from codex_list_models) or alias (sol, astra, terra, luna). Overrides profile model.' },
         reasoning_effort: { type: 'string', enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning depth up to max (ultra is blocked by policy). Elevated levels (Astra + xhigh, or max on any model) require local CLI approval.' },
@@ -261,6 +263,22 @@ const TOOLS = [
   },
 ];
 
+const ALL_TOOLS = [
+  ...TOOLS,
+  ...TOOLS.map((t) => ({
+    ...t,
+    name: t.name.replace(/^codex_/, 'maca_'),
+    description: `[MACA] ${t.description}`,
+  })),
+];
+
+function canonicalToolName(rawName) {
+  if (typeof rawName === 'string' && rawName.startsWith('maca_')) {
+    return rawName.replace(/^maca_/, 'codex_');
+  }
+  return rawName;
+}
+
 function resolveHeadSha(runtime, projectRoot) {
   const res = runGit(runtime.git_exe, projectRoot, ['rev-parse', 'HEAD'], runtime.state_dir);
   if (res.status !== 0) {
@@ -279,7 +297,8 @@ export function checkRegisteredCommands(commands, registered = []) {
   }
 }
 
-async function dispatchTool(name, args, configOpts, onProgress = null) {
+async function dispatchTool(rawName, args, configOpts, onProgress = null) {
+  const name = canonicalToolName(rawName);
   const runtime = loadRuntimeConfig(configOpts);
   const projectsConfig = loadProjectsConfig(configOpts);
 
@@ -324,6 +343,7 @@ async function dispatchTool(name, args, configOpts, onProgress = null) {
       rework: booleanFlag(args.rework, 'rework'),
       prompt: args.prompt,
       adapter: args.adapter || null,
+      provider: args.provider || null,
       profile: args.profile || null,
       model: args.model || null,
       reasoning_effort: args.reasoning_effort || null,
@@ -440,12 +460,13 @@ function startMcpServer(configOpts) {
 
     if (req.method === 'tools/list') {
       if (isNotification) return;
-      return sendJson({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+      return sendJson({ jsonrpc: '2.0', id, result: { tools: ALL_TOOLS } });
     }
 
     if (req.method === 'tools/call') {
       if (isNotification) return;
       const toolName = req.params?.name;
+      const canonName = canonicalToolName(toolName);
       const toolArgs = req.params?.arguments || {};
       const progressToken = req.params?._meta?.progressToken;
       let progressSeq = 0;
@@ -467,7 +488,7 @@ function startMcpServer(configOpts) {
         : null;
       try {
         const useCompact =
-          (toolName === 'codex_review' || toolName === 'codex_implement') &&
+          (canonName === 'codex_review' || canonName === 'codex_implement') &&
           booleanFlag(toolArgs.compact, 'compact');
         const result = await dispatchTool(toolName, toolArgs, configOpts, onProgress);
         const isErr =

@@ -198,6 +198,106 @@ export function installPlugin({ nodeExe, repoRoot = ORCH_ROOT, pluginBaseDir = n
   return { plugin_dir: targetDir, adapter_js: adapterPath };
 }
 
+const VALID_HOSTS = new Set(['antigravity', 'codex', 'claude', 'cursor']);
+
+function renderMacaHostInstructions(host) {
+  return `# MACA (Multi-Agent Cooperative Architects) — ${host} Controller Guide
+
+Use the \`maca\` MCP server (\`maca_*\` or \`codex_*\` tools) to run isolated, verified multi-agent coding workflows:
+
+1. **Discover Projects**: Call \`maca_list_projects\` before dispatching any work order.
+2. **Adversarial Review**: Use \`maca_review\` (with \`compact: true\`) for blind design/diff review. If \`roles.reviewer.adapter === "controller_self"\`, perform the read-only review directly as controller without spawning an extra worker.
+3. **Isolated Implementation**: Dispatch scoped 1–4 file modules via \`maca_implement\` with explicit \`allowed_changes\` and registered \`verify_commands\`. Pass \`adapter\` / \`provider\` / \`profile\` as configured in \`config/runtime.json\`.
+4. **Transactional Apply**: Only call \`maca_apply\` when \`status === "verified_ready_to_apply"\`.
+5. **Cross-Module Integration Gate**: Run \`maca_integrate\` across combined modules and verify \`confirm.confirmed === true\` before final delivery.
+6. **Cleanup**: Run \`maca_cleanup\` periodically to prune finished worktrees.
+`;
+}
+
+/**
+ * Generate portable MCP + instruction configs for any supported controller host
+ * (antigravity, codex, claude, cursor).
+ */
+export function generateHostConfig({ host, repoRoot = ORCH_ROOT, outDir = null, nodeExe = null, pluginBaseDir = null }) {
+  const targetHost = String(host || '').trim().toLowerCase();
+  if (!VALID_HOSTS.has(targetHost)) {
+    throw new Error(`Unsupported host '${host}': expected one of ${[...VALID_HOSTS].join(', ')}`);
+  }
+  const resolvedNode = nodeExe || fs.realpathSync(process.execPath);
+  const adapterPath = path.join(repoRoot, 'src', 'mcp-adapter.mjs');
+
+  if (targetHost === 'antigravity') {
+    return {
+      host: 'antigravity',
+      ...installPlugin({ repoRoot, nodeExe: resolvedNode, pluginBaseDir }),
+    };
+  }
+
+  const dest = path.resolve(outDir || path.join(repoRoot, 'scratch', `host-${targetHost}`));
+  fs.mkdirSync(dest, { recursive: true });
+  const instructions = renderMacaHostInstructions(targetHost);
+  const files = [];
+
+  if (targetHost === 'codex') {
+    const escapedNode = resolvedNode.replace(/\\/g, '\\\\');
+    const escapedAdapter = adapterPath.replace(/\\/g, '\\\\');
+    const toml = [
+      '# Add this block to ~/.codex/config.toml to use Codex (GPT) as MACA controller',
+      '[mcp_servers.maca]',
+      `command = "${escapedNode}"`,
+      `args = ["${escapedAdapter}"]`,
+      'startup_timeout_sec = 30',
+      'tool_timeout_sec = 960',
+      '',
+    ].join('\n');
+    const tomlPath = path.join(dest, 'codex-mcp.toml');
+    const agentsPath = path.join(dest, 'AGENTS.md');
+    fs.writeFileSync(tomlPath, toml, 'utf8');
+    fs.writeFileSync(agentsPath, instructions, 'utf8');
+    files.push(tomlPath, agentsPath);
+  } else if (targetHost === 'claude') {
+    const mcpPath = path.join(dest, '.mcp.json');
+    const claudeMdPath = path.join(dest, 'CLAUDE.md');
+    atomicWriteJson(mcpPath, {
+      mcpServers: {
+        maca: {
+          command: resolvedNode,
+          args: [adapterPath],
+        },
+      },
+    });
+    fs.writeFileSync(claudeMdPath, instructions, 'utf8');
+    files.push(mcpPath, claudeMdPath);
+  } else if (targetHost === 'cursor') {
+    const cursorDir = path.join(dest, '.cursor');
+    const rulesDir = path.join(cursorDir, 'rules');
+    fs.mkdirSync(rulesDir, { recursive: true });
+    const mcpPath = path.join(cursorDir, 'mcp.json');
+    const rulePath = path.join(rulesDir, 'maca.mdc');
+    atomicWriteJson(mcpPath, {
+      mcpServers: {
+        maca: {
+          command: resolvedNode,
+          args: [adapterPath],
+        },
+      },
+    });
+    fs.writeFileSync(
+      rulePath,
+      `---\ndescription: MACA Multi-Agent Cooperative Architects workflow rules\nalwaysApply: false\n---\n\n${instructions}`,
+      'utf8'
+    );
+    files.push(mcpPath, rulePath);
+  }
+
+  return {
+    host: targetHost,
+    out_dir: dest,
+    adapter_js: adapterPath,
+    files,
+  };
+}
+
 function isUnmodifiedV11Profiles(profiles) {
   if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) return false;
   const keys = Object.keys(profiles).sort();
@@ -403,6 +503,16 @@ function main() {
     const report = runDoctor({ runtime, projectsConfig, repoRoot: ORCH_ROOT });
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     if (report.health === 'fail') process.exitCode = 1;
+    return;
+  }
+
+  if (sub === 'host' && argv[1]) {
+    let outDir = null;
+    for (let i = 2; i < argv.length; i++) {
+      if (argv[i] === '--out' && argv[i + 1]) outDir = argv[++i];
+    }
+    const res = generateHostConfig({ host: argv[1], outDir });
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
 

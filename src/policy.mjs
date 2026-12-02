@@ -9,6 +9,7 @@ import path from 'node:path';
 import { DEEPSEEK_TIER_DEFAULTS } from './adapters/deepseek-harness.mjs';
 import { DSH_TIER_DEFAULTS } from './adapters/dsh-cli.mjs';
 import { DEFAULT_ADAPTER_ID, normalizeAdapterId } from './adapters/index.mjs';
+import { resolveOpenAiCompatConfig } from './adapters/openai-compat.mjs';
 import {
   assertValidEffort,
   BLOCKED_EFFORTS,
@@ -36,6 +37,79 @@ export {
 
 export const VALID_AUTH_PRIMARIES = new Set(['chatgpt', 'api_key']);
 export const VALID_AUTH_MODES = new Set(['auto', 'chatgpt', 'api_key']);
+
+export const ROLE_PRESETS = Object.freeze({
+  'gpt-lead-deepseek-exec': Object.freeze({
+    controller: 'codex',
+    reviewer: Object.freeze({ adapter: 'controller_self', provider: null, model: null }),
+    executor: Object.freeze({ adapter: 'dsh-cli', provider: null, model: 'deepseek-reasoner' }),
+  }),
+  'gpt-lead-deepseek-api': Object.freeze({
+    controller: 'codex',
+    reviewer: Object.freeze({ adapter: 'controller_self', provider: null, model: null }),
+    executor: Object.freeze({ adapter: 'openai-compat', provider: 'deepseek', model: 'deepseek-reasoner' }),
+  }),
+  'claude-lead-codex-exec': Object.freeze({
+    controller: 'claude',
+    reviewer: Object.freeze({ adapter: 'controller_self', provider: null, model: null }),
+    executor: Object.freeze({ adapter: 'codex-cli', provider: null, model: 'gpt-6.2-sol', reasoning_effort: 'xhigh' }),
+  }),
+  'antigravity-lead-gpt-exec': Object.freeze({
+    controller: 'antigravity',
+    reviewer: Object.freeze({ adapter: 'codex-cli', provider: null, model: 'gpt-6.2-astra', reasoning_effort: 'medium' }),
+    executor: Object.freeze({ adapter: 'codex-cli', provider: null, model: 'gpt-6.2-sol', reasoning_effort: 'xhigh' }),
+  }),
+  'antigravity-lead-deepseek-exec': Object.freeze({
+    controller: 'antigravity',
+    reviewer: Object.freeze({ adapter: 'codex-cli', provider: null, model: 'gpt-6.2-astra', reasoning_effort: 'medium' }),
+    executor: Object.freeze({ adapter: 'dsh-cli', provider: null, model: 'deepseek-reasoner' }),
+  }),
+});
+
+export function resolveRoleBinding(runtime = {}) {
+  const raw = runtime?.roles;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  let base = {
+    preset: null,
+    controller: 'antigravity',
+    reviewer: null,
+    executor: null,
+  };
+  if (raw.preset !== undefined && raw.preset !== null && String(raw.preset).trim() !== '') {
+    const presetName = String(raw.preset).trim();
+    const presetObj = ROLE_PRESETS[presetName];
+    if (!presetObj) {
+      throw new Error(`Unknown roles.preset '${presetName}': expected one of ${Object.keys(ROLE_PRESETS).join(', ')}`);
+    }
+    base = {
+      preset: presetName,
+      controller: presetObj.controller,
+      reviewer: { ...presetObj.reviewer },
+      executor: { ...presetObj.executor },
+    };
+  }
+  const mergeSlot = (slotRaw, fallback, allowVirtual) => {
+    if (!slotRaw && !fallback) return null;
+    const src = slotRaw || {};
+    const adapter = src.adapter !== undefined && src.adapter !== null
+      ? normalizeAdapterId(src.adapter, { allowVirtual })
+      : (fallback?.adapter || DEFAULT_ADAPTER_ID);
+    return {
+      adapter,
+      provider: src.provider !== undefined ? (src.provider ? String(src.provider).trim().toLowerCase() : null) : (fallback?.provider ?? null),
+      model: src.model !== undefined ? (src.model ? String(src.model).trim() : null) : (fallback?.model ?? null),
+      reasoning_effort: src.reasoning_effort !== undefined ? src.reasoning_effort : (fallback?.reasoning_effort ?? null),
+    };
+  };
+  return {
+    preset: base.preset,
+    controller: typeof raw.controller === 'string' && raw.controller.trim() ? raw.controller.trim() : base.controller,
+    reviewer: mergeSlot(raw.reviewer, base.reviewer, true),
+    executor: mergeSlot(raw.executor, base.executor, false),
+  };
+}
 
 export const DEFAULT_PROFILES = Object.freeze({
   light: Object.freeze({
@@ -132,8 +206,11 @@ function normalizeModeProfile(rawMode, fallback, modelAliases, label) {
   }
   const src = rawMode || {};
   const adapter = src.adapter !== undefined && src.adapter !== null
-    ? normalizeAdapterId(src.adapter)
-    : (fallback.adapter || DEFAULT_ADAPTER_ID);
+    ? normalizeAdapterId(src.adapter, { allowVirtual: label.includes('review') })
+    : (fallback.adapter ?? null);
+  const provider = src.provider !== undefined && src.provider !== null && String(src.provider).trim() !== ''
+    ? String(src.provider).trim().toLowerCase()
+    : (fallback.provider ?? null);
   const effort = src.reasoning_effort !== undefined && src.reasoning_effort !== null
     ? assertValidEffort(src.reasoning_effort, label)
     : fallback.reasoning_effort;
@@ -143,7 +220,7 @@ function normalizeModeProfile(rawMode, fallback, modelAliases, label) {
   const reasoningSummary = src.reasoning_summary !== undefined && src.reasoning_summary !== null
     ? String(src.reasoning_summary)
     : fallback.reasoning_summary;
-  return { adapter, model, reasoning_effort: effort, reasoning_summary: reasoningSummary };
+  return { adapter, provider, model, reasoning_effort: effort, reasoning_summary: reasoningSummary };
 }
 
 /**
@@ -167,7 +244,7 @@ export function normalizeRuntimePolicy(cfg = {}) {
       };
       const adapter = raw.adapter !== undefined && raw.adapter !== null
         ? normalizeAdapterId(raw.adapter)
-        : (base.adapter || DEFAULT_ADAPTER_ID);
+        : (base.adapter ?? null);
       const effort = raw.reasoning_effort !== undefined && raw.reasoning_effort !== null
         ? assertValidEffort(raw.reasoning_effort, `profile '${name}'`)
         : base.reasoning_effort;
@@ -420,21 +497,36 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
     }
   }
   const modeProfile = selectedProfile ? (selectedProfile[mode] || selectedProfile) : null;
+  const roleBinding = resolveRoleBinding(runtime);
+  const roleSlot = roleBinding ? (mode === 'review' ? roleBinding.reviewer : roleBinding.executor) : null;
+  const hasExplicitProfileAdapter = Boolean(modeProfile?.adapter || selectedProfile?.adapter);
 
-  // Resolve adapter FIRST before model/effort/auth
-  const adapter = normalizeAdapterId(
+  // Resolve adapter FIRST: order > explicit profile adapter > role preset/slot > default codex-cli
+  const rawAdapter =
     order.adapter !== undefined && order.adapter !== null && String(order.adapter).trim() !== ''
       ? order.adapter
-      : (modeProfile?.adapter ?? selectedProfile?.adapter ?? DEFAULT_ADAPTER_ID)
-  );
+      : (modeProfile?.adapter ?? selectedProfile?.adapter ?? roleSlot?.adapter ?? DEFAULT_ADAPTER_ID);
+
+  const adapter = normalizeAdapterId(rawAdapter, { allowVirtual: mode === 'review' });
+  const provider =
+    order.provider !== undefined && order.provider !== null && String(order.provider).trim() !== ''
+      ? String(order.provider).trim().toLowerCase()
+      : (modeProfile?.provider ?? roleSlot?.provider ?? (adapter === 'openai-compat' ? (runtime?.adapters?.openai_compat?.default_provider || 'deepseek') : null));
 
   let model;
   if (order.model !== undefined && order.model !== null && String(order.model).trim() !== '') {
     model = resolveModelAlias(order.model, policy.model_aliases);
+  } else if (adapter === 'controller_self') {
+    model = null;
+  } else if (adapter === 'openai-compat') {
+    const compatCfg = resolveOpenAiCompatConfig(runtime, provider, profileName);
+    model = (!hasExplicitProfileAdapter && roleSlot?.model && !profileName) ? roleSlot.model : (compatCfg.default_tier_model || roleSlot?.model);
   } else if (adapter === 'deepseek-harness' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'deepseek-harness') {
-    model = DEEPSEEK_TIER_DEFAULTS[profileName]?.model || 'deepseek-reasoner';
+    model = DEEPSEEK_TIER_DEFAULTS[profileName]?.model || roleSlot?.model || 'deepseek-reasoner';
   } else if (adapter === 'dsh-cli' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'dsh-cli') {
-    model = DSH_TIER_DEFAULTS[profileName]?.model || 'deepseek-reasoner';
+    model = DSH_TIER_DEFAULTS[profileName]?.model || roleSlot?.model || 'deepseek-reasoner';
+  } else if (!hasExplicitProfileAdapter && roleSlot?.model) {
+    model = resolveModelAlias(roleSlot.model, policy.model_aliases);
   } else {
     model =
       modeProfile?.model ??
@@ -444,7 +536,7 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
 
   const rawEffort = order.reasoning_effort !== undefined && order.reasoning_effort !== null
     ? order.reasoning_effort
-    : (modeProfile?.reasoning_effort || selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'high');
+    : ((!hasExplicitProfileAdapter && roleSlot?.reasoning_effort) || modeProfile?.reasoning_effort || selectedProfile?.reasoning_effort || runtime.default_reasoning_effort || 'high');
   const reasoningEffort = assertValidEffort(rawEffort);
 
   const reasoningSummary = order.reasoning_summary !== undefined && order.reasoning_summary !== null
@@ -460,6 +552,7 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
 
   return {
     adapter,
+    provider,
     profile: profileName,
     model,
     reasoning_effort: reasoningEffort,

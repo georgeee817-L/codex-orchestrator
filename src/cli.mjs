@@ -10,6 +10,7 @@ import {
 import { resolveDeepSeekConfig } from './adapters/deepseek-harness.mjs';
 import { resolveDshConfig } from './adapters/dsh-cli.mjs';
 import { getAdapter } from './adapters/index.mjs';
+import { resolveOpenAiCompatConfig } from './adapters/openai-compat.mjs';
 import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
 import { runDoctor } from './doctor.mjs';
 import { computeCandidateIdentity, confirmDelivery, runIntegrationGate } from './integration-gate.mjs';
@@ -143,21 +144,25 @@ function launchBudgetNextAction(taskId, launchLimit) {
   return `Inspect completed work via 'status ${taskId}', start a new task_id, or pass a higher max_launches on rework.`;
 }
 
-function collectSecretValues(policy, runtime = null) {
+function collectSecretValues(policy, runtime = null, provider = null) {
   const out = [];
-  const envVar = policy?.auth?.api_key_env_var || 'OPENAI_API_KEY';
-  const raw = process.env[envVar];
-  if (typeof raw === 'string' && raw.trim().length >= 6) out.push(raw.trim());
-  if (runtime) {
-    const dsVar = resolveDeepSeekConfig(runtime).api_key_env_var;
-    const dsRaw = process.env[dsVar];
-    if (typeof dsRaw === 'string' && dsRaw.trim().length >= 6 && !out.includes(dsRaw.trim())) {
-      out.push(dsRaw.trim());
+  const addEnv = (envName) => {
+    if (!envName) return;
+    const raw = process.env[envName];
+    if (typeof raw === 'string' && raw.trim().length >= 6 && !out.includes(raw.trim())) {
+      out.push(raw.trim());
     }
-    const dshVar = resolveDshConfig(runtime).api_key_env_var;
-    const dshRaw = process.env[dshVar];
-    if (typeof dshRaw === 'string' && dshRaw.trim().length >= 6 && !out.includes(dshRaw.trim())) {
-      out.push(dshRaw.trim());
+  };
+  addEnv(policy?.auth?.api_key_env_var || 'OPENAI_API_KEY');
+  if (runtime) {
+    addEnv(resolveDeepSeekConfig(runtime).api_key_env_var);
+    addEnv(resolveDshConfig(runtime).api_key_env_var);
+    if (provider) {
+      try {
+        addEnv(resolveOpenAiCompatConfig(runtime, provider).api_key_env_var);
+      } catch {
+        // Ignore unknown provider here
+      }
     }
   }
   return out;
@@ -307,6 +312,18 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       };
     }
 
+    if (resolvedProfile.adapter === 'controller_self') {
+      return {
+        idempotent: false,
+        busy: false,
+        controller_self_review: true,
+        role: 'reviewer',
+        adapter: 'controller_self',
+        message:
+          'Active role policy assigns reviewer to controller_self. Perform the read-only review directly in the controller host without spawning a worker, or pass an explicit adapter override.',
+      };
+    }
+
     const adapter = getAdapter(resolvedProfile.adapter);
     const quotaStatus = getQuotaStatus(stateDir);
     const isDeepOrHeavyAstra =
@@ -359,7 +376,9 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
             env_var:
               adapter.id === 'dsh-cli'
                 ? resolveDshConfig(runtime).api_key_env_var
-                : resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var,
+                : adapter.id === 'openai-compat'
+                  ? resolveOpenAiCompatConfig(runtime, resolvedProfile.provider, resolvedProfile.profile).api_key_env_var
+                  : resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var,
           };
 
     if (adapter.id === 'codex-cli' && auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
@@ -404,6 +423,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       base_commit: ws.base_commit,
       workspace_dir: workspaceDir,
       adapter: adapter.id,
+      provider: resolvedProfile.provider || null,
       codex_cli_version: adapter.id === 'codex-cli' ? (runtime.codex_cli_version || null) : null,
       profile: resolvedProfile.profile,
       model: resolvedProfile.model,
@@ -472,6 +492,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
         id: `${attemptNum}.${reason === 'api_fallback' ? 2 : 1}`,
         reason,
         adapter: adapter.id,
+        provider: resolvedProfile.provider || null,
         profile: resolvedProfile.profile,
         model: resolvedProfile.model,
         reasoning_effort: resolvedProfile.reasoning_effort,
@@ -502,7 +523,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
       const beforeReviewIdentity = shouldCheckReviewZeroMutation
         ? computeCandidateIdentity({ gitExe: runtime.git_exe, projectRoot: workspaceDir })
         : null;
-      const secretsForRun = collectSecretValues(policy, runtime);
+      const secretsForRun = collectSecretValues(policy, runtime, resolvedProfile.provider);
       const effectivePrompt =
         !adapter.capabilities.supports_resume && reason === 'rework'
           ? buildStatelessReworkPrompt(promptText, {
@@ -524,6 +545,7 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
           prompt: effectivePrompt,
           mode: order.mode,
           profile: resolvedProfile.profile,
+          provider: resolvedProfile.provider,
           model: resolvedProfile.model,
           allowedChanges: project.normalized_changes,
           secretValues: secretsForRun,
