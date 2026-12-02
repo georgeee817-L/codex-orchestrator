@@ -8,71 +8,73 @@
   <style>
     :root {
       --bg: #0f1218; --panel: #171c26; --panel-2: #1f2634; --border: #2c3548;
-      --text: #e6edf7; --muted: #93a1b8; --accent: #5b9bff; --ok: #38c172;
+      --text: #e6edf7; --muted: #9aa8bf; --accent: #5b9bff; --ok: #38c172;
       --warn: #f5b942; --err: #f06565; --radius: 10px;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-    header { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--panel); }
-    header h1 { margin: 0; font-size: 18px; letter-spacing: 0.3px; }
-    header .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
-    .tabs { display: flex; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--border); background: var(--panel); }
-    .tab { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+    body { margin: 0; font-size: 15px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 18px 26px; border-bottom: 1px solid var(--border); background: var(--panel); gap: 12px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 21px; letter-spacing: 0.3px; }
+    header .sub { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+    .tabs { display: flex; gap: 10px; padding: 12px 26px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+    .tab { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 9px 16px; border-radius: 8px; cursor: pointer; font-size: 15px; font-weight: 500; }
     .tab.active { background: var(--panel-2); color: var(--text); border-color: var(--border); }
-    main { max-width: 1180px; margin: 20px auto; padding: 0 20px 40px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
-    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-    .kpi .k-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
-    .kpi .k-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
-    .card h3 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
-    .big { font-size: 19px; font-weight: 600; margin-bottom: 6px; }
-    .tier-list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-    .tier-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 6px; background: var(--panel-2); border-radius: 5px; }
-    .tier-row .t-name { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 11px; }
-    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    main { max-width: 1220px; margin: 22px auto; padding: 0 22px 48px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+    .kpi .k-label { font-size: 13px; color: var(--muted); font-weight: 600; letter-spacing: 0.3px; }
+    .kpi .k-val { font-size: 24px; font-weight: 700; margin-top: 6px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+    .card h3 { margin: 0 0 12px; font-size: 15px; color: var(--muted); font-weight: 600; letter-spacing: 0.3px; }
+    .big { font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+    .tier-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+    .tier-row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; background: var(--panel-2); border-radius: 6px; }
+    .tier-row .t-name { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 12px; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
     .pill.ok { background: rgba(56,193,114,0.16); color: var(--ok); }
     .pill.warn { background: rgba(245,185,66,0.16); color: var(--warn); }
     .pill.err { background: rgba(240,101,101,0.16); color: var(--err); }
     .pill.info { background: rgba(91,155,255,0.16); color: var(--accent); }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; }
-    button.btn { background: var(--accent); color: #09111f; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    button.btn { background: var(--accent); color: #09111f; border: none; border-radius: 8px; padding: 9px 16px; font-weight: 600; cursor: pointer; font-size: 14px; }
     button.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
     button.btn.secondary.active-host { border-color: var(--accent); color: var(--accent); }
-    select, input { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
-    pre { background: #0a0d12; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; line-height: 1.5; max-height: 360px; }
+    select, input { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 14.5px; }
+    pre { background: #0a0d12; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow: auto; font-size: 13.5px; line-height: 1.55; max-height: 380px; }
     .hidden { display: none; }
     .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .between { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .muted { color: var(--muted); font-size: 12px; }
+    .muted { color: var(--muted); font-size: 13.5px; }
     .preset-card { cursor: pointer; transition: border-color 0.15s; }
     .preset-card:hover, .preset-card.selected { border-color: var(--accent); }
-    ol.steps { margin: 10px 0 14px; padding-left: 20px; line-height: 1.7; font-size: 13px; color: var(--text); }
-    ol.steps li { margin-bottom: 4px; }
-    .role-explain { font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+    ol.steps { margin: 12px 0 16px; padding-left: 22px; line-height: 1.75; font-size: 15px; color: var(--text); }
+    ol.steps li { margin-bottom: 6px; }
+    .role-explain { font-size: 14px; line-height: 1.65; color: var(--muted); }
     .role-explain strong { color: var(--text); }
+    code { background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
   </style>
 </head>
 <body>
   <header>
     <div>
       <h1>MACA — Multi-Agent Cooperative Architects</h1>
-      <div class="sub">Local Delivery Gate Dashboard · Loopback 127.0.0.1 Only · Zero Secret Exposure</div>
+      <div class="sub" id="hdrSub"></div>
     </div>
     <div class="row">
-      <span id="statusBadge" class="pill info">Loading...</span>
-      <button class="btn secondary" onclick="refreshAll()">刷新状态</button>
+      <span id="statusBadge" class="pill info">...</span>
+      <button class="btn secondary" id="btnLang" onclick="toggleLang()">EN</button>
+      <button class="btn secondary" id="btnRefresh" onclick="refreshAll()"></button>
     </div>
   </header>
 
   <nav class="tabs">
-    <button class="tab active" data-tab="overview">双端总览</button>
-    <button class="tab" data-tab="roles">角色配方</button>
-    <button class="tab" data-tab="tasks">任务与验收</button>
-    <button class="tab" data-tab="hosts">宿主接入</button>
+    <button class="tab active" data-tab="overview" id="tOverview"></button>
+    <button class="tab" data-tab="roles" id="tRoles"></button>
+    <button class="tab" data-tab="tasks" id="tTasks"></button>
+    <button class="tab" data-tab="hosts" id="tHosts"></button>
   </nav>
 
   <main>
@@ -80,22 +82,22 @@
       <div class="grid" id="roleCards"></div>
 
       <div class="card" style="margin-top:16px">
-        <div class="between" style="margin-bottom:8px">
-          <h3 style="margin:0">当前接入适配器与模型就绪度（绝不回显明文 Key）</h3>
-          <label class="muted" style="cursor:pointer"><input type="checkbox" id="chkAllAdapters" onchange="renderAdapters()" /> 显示全部内置适配器</label>
+        <div class="between" style="margin-bottom:10px">
+          <h3 style="margin:0" id="hAdapters"></h3>
+          <label class="muted" style="cursor:pointer"><input type="checkbox" id="chkAllAdapters" onchange="renderAdapters()" /> <span id="lblAllAdapters"></span></label>
         </div>
         <table>
-          <thead><tr><th>Adapter</th><th>绑定角色</th><th>就绪状态</th><th>鉴权方式</th><th>能力</th></tr></thead>
+          <thead><tr id="adapterThead"></tr></thead>
           <tbody id="adapterRows"></tbody>
         </table>
       </div>
 
       <div class="card" style="margin-top:16px">
-        <h3>24h 配额简报</h3>
+        <h3 id="hQuota"></h3>
         <div class="kpi-grid" id="quotaKpis"></div>
-        <h3 style="margin-top:14px">已注册项目</h3>
+        <h3 style="margin-top:16px" id="hProjects"></h3>
         <table>
-          <thead><tr><th>Project ID</th><th>允许模式</th><th>隔离目录</th><th>路径</th></tr></thead>
+          <thead><tr id="projectThead"></tr></thead>
           <tbody id="projectRows"></tbody>
         </table>
       </div>
@@ -103,39 +105,20 @@
 
     <section id="tab-roles" class="hidden">
       <div class="card" style="margin-bottom:16px">
-        <h3>三方角色职责说明</h3>
-        <div class="grid">
-          <div class="kpi">
-            <div class="k-label">1. Controller（主控端）</div>
-            <div class="role-explain" style="margin-top:6px">
-              <strong>总控大脑与需求拆解者</strong>（如 Antigravity / Codex / Claude Code / Cursor）。负责与你对齐需求、划分模块白名单、下发工单并决定最终合并，不直接绕过门禁改主仓。
-            </div>
-          </div>
-          <div class="kpi">
-            <div class="k-label">2. Reviewer（审查端）</div>
-            <div class="role-explain" style="margin-top:6px">
-              <strong>独立只读对抗审查者</strong>。负责 Stage 2 架构盲审与 Stage 5 组合 Diff 审查。当主控本身强于执行端时，可选 <code>controller_self</code> 由主控直接自审，避免额外调用。
-            </div>
-          </div>
-          <div class="kpi">
-            <div class="k-label">3. Executor（执行端）</div>
-            <div class="role-explain" style="margin-top:6px">
-              <strong>隔离工作树实现者</strong>（如 DeepSeek Harness / Codex / Claude）。仅在独立 <code>git worktree</code> 内按允许清单编码与返工，所有产出必须通过 M4 基线审计与快照单测才能合入。
-            </div>
-          </div>
-        </div>
+        <h3 id="hRoleExplain"></h3>
+        <div class="grid" id="roleExplainGrid"></div>
       </div>
 
       <div class="card">
-        <h3>内置角色配方（一键切换）</h3>
+        <h3 id="hPresets"></h3>
         <div class="grid" id="presetCards"></div>
       </div>
 
       <div class="card" style="margin-top:16px">
-        <h3>自定义三角色绑定</h3>
-        <div class="grid" style="margin-bottom:14px">
+        <h3 id="hCustomRoles"></h3>
+        <div class="grid" style="margin-bottom:16px">
           <div>
-            <div class="muted">Controller 主控宿主</div>
+            <div class="muted" id="lblCtrl"></div>
             <select id="selController" style="width:100%;margin-top:6px">
               <option value="antigravity">antigravity (Gemini)</option>
               <option value="codex">codex (GPT)</option>
@@ -144,9 +127,9 @@
             </select>
           </div>
           <div>
-            <div class="muted">Reviewer 只读审查适配器</div>
+            <div class="muted" id="lblRev"></div>
             <select id="selReviewer" style="width:100%;margin-top:6px">
-              <option value="controller_self">controller_self (主控自审)</option>
+              <option value="controller_self">controller_self</option>
               <option value="codex-cli">codex-cli</option>
               <option value="claude-code">claude-code</option>
               <option value="dsh-cli">dsh-cli</option>
@@ -154,7 +137,7 @@
             </select>
           </div>
           <div>
-            <div class="muted">Executor 隔离执行适配器</div>
+            <div class="muted" id="lblExec"></div>
             <select id="selExecutor" style="width:100%;margin-top:6px">
               <option value="codex-cli">codex-cli</option>
               <option value="dsh-cli">dsh-cli</option>
@@ -165,7 +148,7 @@
           </div>
         </div>
         <div class="row">
-          <button class="btn" onclick="saveCustomRoles()">保存角色配置到 runtime.json</button>
+          <button class="btn" id="btnSaveRoles" onclick="saveCustomRoles()"></button>
           <span id="saveMsg" class="muted"></span>
         </div>
       </div>
@@ -173,9 +156,9 @@
 
     <section id="tab-tasks" class="hidden">
       <div class="card">
-        <h3>最近工单与验收证据</h3>
+        <h3 id="hTasks"></h3>
         <table>
-          <thead><tr><th>Task ID</th><th>项目</th><th>模式</th><th>Adapter / 模型</th><th>状态</th><th>耗时</th><th>详情</th></tr></thead>
+          <thead><tr id="taskThead"></tr></thead>
           <tbody id="taskRows"></tbody>
         </table>
       </div>
@@ -187,33 +170,198 @@
 
     <section id="tab-hosts" class="hidden">
       <div class="card">
-        <h3>多主控宿主接入向导（4 步完成）</h3>
+        <h3 id="hHostWizard"></h3>
         <div class="row" style="margin-bottom:14px" id="hostBtns">
           <button class="btn secondary active-host" data-host="codex" onclick="loadHost('codex')">Codex (GPT)</button>
           <button class="btn secondary" data-host="claude" onclick="loadHost('claude')">Claude Code</button>
           <button class="btn secondary" data-host="cursor" onclick="loadHost('cursor')">Cursor</button>
           <button class="btn secondary" data-host="antigravity" onclick="loadHost('antigravity')">Antigravity</button>
         </div>
-        <div id="hostTitle" class="big" style="font-size:16px"></div>
+        <div id="hostTitle" class="big" style="font-size:18px"></div>
         <div id="hostMeta" class="muted"></div>
         <ol class="steps" id="hostSteps"></ol>
-        <div class="between" style="margin-bottom:6px">
-          <span class="muted">MCP 配置片段</span>
+        <div class="between" style="margin-bottom:8px">
+          <span class="muted" id="lblSnippet"></span>
           <div class="row">
-            <button class="btn secondary" style="padding:5px 10px;font-size:12px" onclick="copyText(CURRENT_HOST?.command_hint || '', '已复制生成命令')">复制一键命令</button>
-            <button class="btn" style="padding:5px 10px;font-size:12px" onclick="copyText(CURRENT_HOST?.snippet || '', '已复制配置片段')">复制配置片段</button>
+            <button class="btn secondary" id="btnCopyCmd" style="padding:6px 12px;font-size:13px" onclick="copyText(CURRENT_HOST?.command_hint || '', t('copiedCmd'))"></button>
+            <button class="btn" id="btnCopySnip" style="padding:6px 12px;font-size:13px" onclick="copyText(CURRENT_HOST?.snippet || '', t('copiedSnip'))"></button>
             <span id="copyMsg" class="muted"></span>
           </div>
         </div>
-        <pre id="hostSnippet">加载中...</pre>
+        <pre id="hostSnippet">...</pre>
       </div>
     </section>
   </main>
 
   <script>
     const TOKEN = document.querySelector('meta[name="maca-token"]').content;
+    let LANG = localStorage.getItem('maca_lang') === 'en' ? 'en' : 'zh';
     let OVERVIEW = null;
+    let TASKS = [];
     let CURRENT_HOST = null;
+    let ACTIVE_HOST_KEY = 'codex';
+
+    const I18N = {
+      zh: {
+        hdrSub: '本地交付门禁状态面板 · 仅绑定 127.0.0.1 · 绝不回显明文密钥',
+        langBtn: 'English',
+        refresh: '刷新状态',
+        healthy: '运行正常',
+        cooldown: 'ChatGPT 冷却中',
+        tOverview: '双端总览',
+        tRoles: '角色配方',
+        tTasks: '任务与验收',
+        tHosts: '宿主接入',
+        ctrlTitle: 'Controller 主控',
+        ctrlSub: '负责规划拆解、工单派发与最终集成确认',
+        presetLbl: '当前配方',
+        revTitle: 'Reviewer 审查 · 使用强度',
+        execTitle: 'Executor 执行 · 使用强度',
+        selfReview: 'controller_self (主控自审)',
+        hAdapters: '当前接入适配器与模型就绪度（绝不回显明文 Key）',
+        lblAllAdapters: '显示全部内置适配器',
+        adapterCols: ['Adapter', '绑定角色', '就绪状态', '鉴权方式', '能力'],
+        unbound: '未绑定',
+        ready: '已就绪',
+        notConf: '未配置',
+        noActiveAdapters: '当前所有角色均由主控自审或未绑定外部适配器',
+        hQuota: '24h 配额简报',
+        kpiRuns: '24h 运行次数',
+        kpiDeep: 'Deep 额度已用',
+        kpiHit: '缓存命中率',
+        kpiTok: '24h 总 Token',
+        hProjects: '已注册项目',
+        projCols: ['Project ID', '允许模式', '隔离目录', '路径'],
+        hRoleExplain: '三方角色职责说明',
+        exCtrlT: '1. Controller（主控端）',
+        exCtrlB: '<strong>总控大脑与需求拆解者</strong>（如 Antigravity / Codex / Claude Code / Cursor）。负责与你对齐需求、划分模块白名单、下发工单并决定最终合并，不直接绕过门禁改主仓。',
+        exRevT: '2. Reviewer（审查端）',
+        exRevB: '<strong>独立只读对抗审查者</strong>。负责 Stage 2 架构盲审与 Stage 5 组合 Diff 审查。当主控强于执行端时，可选 <code>controller_self</code> 由主控直接自审，避免额外调用。',
+        exExecT: '3. Executor（执行端）',
+        exExecB: '<strong>隔离工作树实现者</strong>（如 DeepSeek Harness / Codex / Claude）。仅在独立 <code>git worktree</code> 内按允许清单编码与返工，所有产出必须通过 M4 基线审计与快照单测才能合入。',
+        hPresets: '内置角色配方（一键切换）',
+        hCustomRoles: '自定义三角色绑定',
+        lblCtrl: 'Controller 主控宿主',
+        lblRev: 'Reviewer 只读审查适配器',
+        lblExec: 'Executor 隔离执行适配器',
+        btnSaveRoles: '保存角色配置到 runtime.json',
+        savedPreset: (n) => `已切换到预设 ${n}`,
+        savedCustom: '角色配置已保存',
+        saveFail: (e) => `保存失败: ${e}`,
+        hTasks: '最近工单与验收证据',
+        taskCols: ['Task ID', '项目', '模式', 'Adapter / 模型', '状态', '耗时', '详情'],
+        hHostWizard: '多主控宿主接入向导（4 步完成）',
+        lblSnippet: 'MCP 配置片段',
+        btnCopyCmd: '复制一键命令',
+        btnCopySnip: '复制配置片段',
+        copiedCmd: '已复制生成命令',
+        copiedSnip: '已复制配置片段',
+        copyFail: '复制失败，请手动选中复制',
+        metaLine: (f, c) => `目标文件: ${f}  |  一键命令: ${c}`,
+      },
+      en: {
+        hdrSub: 'Local Delivery Gate Dashboard · Loopback 127.0.0.1 Only · Zero Secret Exposure',
+        langBtn: '简体中文',
+        refresh: 'Refresh',
+        healthy: 'Healthy',
+        cooldown: 'ChatGPT Cooldown',
+        tOverview: 'Overview',
+        tRoles: 'Roles & Presets',
+        tTasks: 'Tasks & Evidence',
+        tHosts: 'Host Setup',
+        ctrlTitle: 'Controller',
+        ctrlSub: 'Plans scope, dispatches work orders, and approves final integration',
+        presetLbl: 'Active Preset',
+        revTitle: 'Reviewer · Model Tiers',
+        execTitle: 'Executor · Model Tiers',
+        selfReview: 'controller_self (Self Review)',
+        hAdapters: 'Active Adapters & Readiness (Secrets Never Echoed)',
+        lblAllAdapters: 'Show all built-in adapters',
+        adapterCols: ['Adapter', 'Bound Roles', 'Status', 'Auth', 'Capabilities'],
+        unbound: 'Unbound',
+        ready: 'Ready',
+        notConf: 'Not Configured',
+        noActiveAdapters: 'All roles currently use controller_self or have no external adapter bound',
+        hQuota: '24h Quota Snapshot',
+        kpiRuns: '24h Runs',
+        kpiDeep: 'Deep Runs Used',
+        kpiHit: 'Cache Hit Rate',
+        kpiTok: '24h Total Tokens',
+        hProjects: 'Registered Projects',
+        projCols: ['Project ID', 'Allowed Modes', 'Shared Deps', 'Root Path'],
+        hRoleExplain: 'Three-Role Responsibilities',
+        exCtrlT: '1. Controller',
+        exCtrlB: '<strong>Primary planner & coordinator</strong> (Antigravity / Codex / Claude Code / Cursor). Aligns requirements, locks per-module allowlists, dispatches orders, and gates final delivery.',
+        exRevT: '2. Reviewer',
+        exRevB: '<strong>Independent read-only adversarial reviewer</strong> for Stage 2 design & Stage 5 combined diffs. Pick <code>controller_self</code> when the controller is stronger than the executor.',
+        exExecT: '3. Executor',
+        exExecB: '<strong>Isolated worktree implementer</strong> (DeepSeek Harness / Codex / Claude). Edits only allowlisted files inside a detached <code>git worktree</code>; all output passes M4 audit & snapshot verification.',
+        hPresets: 'Built-In Role Presets (One-Click Switch)',
+        hCustomRoles: 'Custom Three-Role Binding',
+        lblCtrl: 'Controller Host',
+        lblRev: 'Reviewer Adapter (Read-Only)',
+        lblExec: 'Executor Adapter (Isolated Worktree)',
+        btnSaveRoles: 'Save Roles to runtime.json',
+        savedPreset: (n) => `Switched to preset ${n}`,
+        savedCustom: 'Role configuration saved',
+        saveFail: (e) => `Save failed: ${e}`,
+        hTasks: 'Recent Work Orders & Verification Evidence',
+        taskCols: ['Task ID', 'Project', 'Mode', 'Adapter / Model', 'Status', 'Duration', 'Details'],
+        hHostWizard: 'Controller Host Setup Wizard (4 Steps)',
+        lblSnippet: 'MCP Config Snippet',
+        btnCopyCmd: 'Copy Setup Command',
+        btnCopySnip: 'Copy Config Snippet',
+        copiedCmd: 'Command copied',
+        copiedSnip: 'Snippet copied',
+        copyFail: 'Copy failed — please copy manually',
+        metaLine: (f, c) => `Target file: ${f}  |  CLI generator: ${c}`,
+      },
+    };
+
+    const t = (key) => I18N[LANG][key];
+
+    function toggleLang() {
+      LANG = LANG === 'zh' ? 'en' : 'zh';
+      localStorage.setItem('maca_lang', LANG);
+      document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+      applyStaticText();
+      if (OVERVIEW) renderAllData();
+      if (CURRENT_HOST) renderHostView();
+    }
+
+    function applyStaticText() {
+      document.getElementById('hdrSub').textContent = t('hdrSub');
+      document.getElementById('btnLang').textContent = t('langBtn');
+      document.getElementById('btnRefresh').textContent = t('refresh');
+      document.getElementById('tOverview').textContent = t('tOverview');
+      document.getElementById('tRoles').textContent = t('tRoles');
+      document.getElementById('tTasks').textContent = t('tTasks');
+      document.getElementById('tHosts').textContent = t('tHosts');
+      document.getElementById('hAdapters').textContent = t('hAdapters');
+      document.getElementById('lblAllAdapters').textContent = t('lblAllAdapters');
+      document.getElementById('adapterThead').innerHTML = t('adapterCols').map(c => `<th>${c}</th>`).join('');
+      document.getElementById('hQuota').textContent = t('hQuota');
+      document.getElementById('hProjects').textContent = t('hProjects');
+      document.getElementById('projectThead').innerHTML = t('projCols').map(c => `<th>${c}</th>`).join('');
+      document.getElementById('hRoleExplain').textContent = t('hRoleExplain');
+      document.getElementById('roleExplainGrid').innerHTML = `
+        <div class="kpi"><div class="k-label">${t('exCtrlT')}</div><div class="role-explain" style="margin-top:8px">${t('exCtrlB')}</div></div>
+        <div class="kpi"><div class="k-label">${t('exRevT')}</div><div class="role-explain" style="margin-top:8px">${t('exRevB')}</div></div>
+        <div class="kpi"><div class="k-label">${t('exExecT')}</div><div class="role-explain" style="margin-top:8px">${t('exExecB')}</div></div>
+      `;
+      document.getElementById('hPresets').textContent = t('hPresets');
+      document.getElementById('hCustomRoles').textContent = t('hCustomRoles');
+      document.getElementById('lblCtrl').textContent = t('lblCtrl');
+      document.getElementById('lblRev').textContent = t('lblRev');
+      document.getElementById('lblExec').textContent = t('lblExec');
+      document.getElementById('btnSaveRoles').textContent = t('btnSaveRoles');
+      document.getElementById('hTasks').textContent = t('hTasks');
+      document.getElementById('taskThead').innerHTML = t('taskCols').map(c => `<th>${c}</th>`).join('');
+      document.getElementById('hHostWizard').textContent = t('hHostWizard');
+      document.getElementById('lblSnippet').textContent = t('lblSnippet');
+      document.getElementById('btnCopyCmd').textContent = t('btnCopyCmd');
+      document.getElementById('btnCopySnip').textContent = t('btnCopySnip');
+    }
 
     document.querySelectorAll('.tab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -232,12 +380,12 @@
       return 'err';
     }
 
-    function fmtTier(t) {
-      if (!t) return '-';
-      if (t.adapter === 'controller_self') return 'controller_self (主控自审)';
-      const p = t.provider ? `${t.provider}:` : '';
-      const e = t.reasoning_effort ? ` / ${t.reasoning_effort}` : '';
-      return `${p}${t.model || 'default'}${e}`;
+    function fmtTier(tier) {
+      if (!tier) return '-';
+      if (tier.adapter === 'controller_self') return t('selfReview');
+      const p = tier.provider ? `${tier.provider}:` : '';
+      const e = tier.reasoning_effort ? ` / ${tier.reasoning_effort}` : '';
+      return `${p}${tier.model || 'default'}${e}`;
     }
 
     function renderTierBlock(tiers) {
@@ -257,40 +405,36 @@
         ? list.map(a => `
           <tr>
             <td><strong>${a.id}</strong></td>
-            <td>${a.active_roles?.length ? a.active_roles.map(r => `<span class="pill info" style="margin-right:4px">${r}</span>`).join('') : '<span class="muted">未绑定</span>'}</td>
-            <td><span class="pill ${a.configured ? 'ok' : 'warn'}">${a.configured ? 'Ready' : 'Not Configured'}</span></td>
+            <td>${a.active_roles?.length ? a.active_roles.map(r => `<span class="pill info" style="margin-right:4px">${r}</span>`).join('') : `<span class="muted">${t('unbound')}</span>`}</td>
+            <td><span class="pill ${a.configured ? 'ok' : 'warn'}">${a.configured ? t('ready') : t('notConf')}</span></td>
             <td>${a.auth_summary || ''} ${a.api_key_env_var ? '(' + (a.api_key_configured ? 'ENV OK' : 'ENV Missing') + ')' : ''}</td>
             <td class="muted">${a.capabilities.supports_resume ? 'resume ' : ''}${a.capabilities.supports_native_sandbox ? 'sandbox ' : ''}${a.capabilities.uses_child_pid ? 'pid' : 'http'}</td>
           </tr>
         `).join('')
-        : '<tr><td colspan="5" class="muted">当前所有角色均由主控自审或未绑定外部适配器</td></tr>';
+        : `<tr><td colspan="5" class="muted">${t('noActiveAdapters')}</td></tr>`;
     }
 
-    async function refreshAll() {
-      const [ov, tk] = await Promise.all([
-        fetch('/api/overview').then(r => r.json()),
-        fetch('/api/tasks?limit=30').then(r => r.json()),
-      ]);
-      OVERVIEW = ov;
-      document.getElementById('statusBadge').textContent = ov.quota?.in_cooldown ? 'ChatGPT 冷却中' : 'Healthy';
+    function renderAllData() {
+      const ov = OVERVIEW;
+      document.getElementById('statusBadge').textContent = ov.quota?.in_cooldown ? t('cooldown') : t('healthy');
       document.getElementById('statusBadge').className = 'pill ' + (ov.quota?.in_cooldown ? 'warn' : 'ok');
 
       const r = ov.roles || {};
       const rt = ov.role_tiers || {};
       document.getElementById('roleCards').innerHTML = `
         <div class="card">
-          <h3>Controller 主控</h3>
+          <h3>${t('ctrlTitle')}</h3>
           <div class="big">${r.controller || 'antigravity'}</div>
-          <div class="muted">当前配方: <strong>${r.preset || 'custom'}</strong></div>
-          <div class="muted" style="margin-top:8px">负责规划拆解、工单派发与最终集成确认</div>
+          <div class="muted">${t('presetLbl')}: <strong>${r.preset || 'custom'}</strong></div>
+          <div class="muted" style="margin-top:10px">${t('ctrlSub')}</div>
         </div>
         <div class="card">
-          <h3>Reviewer 审查 · 使用强度</h3>
+          <h3>${t('revTitle')}</h3>
           <div class="big">${r.reviewer?.adapter || 'codex-cli'}</div>
           ${renderTierBlock(rt.review)}
         </div>
         <div class="card">
-          <h3>Executor 执行 · 使用强度</h3>
+          <h3>${t('execTitle')}</h3>
           <div class="big">${r.executor?.adapter || 'codex-cli'}</div>
           ${renderTierBlock(rt.implement)}
         </div>
@@ -308,10 +452,10 @@
       const totalTok = (q.input_tokens || 0) + (q.output_tokens || 0);
       const tokDisplay = totalTok >= 1_000_000 ? (totalTok / 1_000_000).toFixed(2) + 'M' : totalTok >= 1000 ? (totalTok / 1000).toFixed(1) + 'K' : String(totalTok);
       document.getElementById('quotaKpis').innerHTML = `
-        <div class="kpi"><div class="k-label">24h 运行次数</div><div class="k-val">${q.runs || 0}</div></div>
-        <div class="kpi"><div class="k-label">Deep 额度已用</div><div class="k-val">${q.deep_runs || 0}</div></div>
-        <div class="kpi"><div class="k-label">缓存命中率</div><div class="k-val" style="color:var(--ok)">${hitRate}</div></div>
-        <div class="kpi"><div class="k-label">24h 总 Token</div><div class="k-val">${tokDisplay}</div></div>
+        <div class="kpi"><div class="k-label">${t('kpiRuns')}</div><div class="k-val">${q.runs || 0}</div></div>
+        <div class="kpi"><div class="k-label">${t('kpiDeep')}</div><div class="k-val">${q.deep_runs || 0}</div></div>
+        <div class="kpi"><div class="k-label">${t('kpiHit')}</div><div class="k-val" style="color:var(--ok)">${hitRate}</div></div>
+        <div class="kpi"><div class="k-label">${t('kpiTok')}</div><div class="k-val">${tokDisplay}</div></div>
       `;
 
       document.getElementById('projectRows').innerHTML = (ov.projects || []).map(p => `
@@ -327,17 +471,27 @@
         </div>
       `).join('');
 
-      document.getElementById('taskRows').innerHTML = (tk.tasks || []).map(t => `
+      document.getElementById('taskRows').innerHTML = TASKS.map(tk => `
         <tr>
-          <td><strong>${t.task_id}</strong></td>
-          <td>${t.project_id}</td>
-          <td>${t.mode}</td>
-          <td>${t.adapter}${t.provider ? ':' + t.provider : ''} / ${t.model || '-'}</td>
-          <td><span class="pill ${statusClass(t.status)}">${t.status}</span></td>
-          <td>${t.duration_ms != null ? (t.duration_ms / 1000).toFixed(1) + 's' : '-'}</td>
-          <td>${(t.attempt_ids || []).map(aid => `<button class="btn secondary" style="padding:3px 7px;font-size:11px;margin-right:4px" onclick="inspectAttempt('${t.task_id}','${aid}')">${aid}</button>`).join('') || '-'}</td>
+          <td><strong>${tk.task_id}</strong></td>
+          <td>${tk.project_id}</td>
+          <td>${tk.mode}</td>
+          <td>${tk.adapter}${tk.provider ? ':' + tk.provider : ''} / ${tk.model || '-'}</td>
+          <td><span class="pill ${statusClass(tk.status)}">${tk.status}</span></td>
+          <td>${tk.duration_ms != null ? (tk.duration_ms / 1000).toFixed(1) + 's' : '-'}</td>
+          <td>${(tk.attempt_ids || []).map(aid => `<button class="btn secondary" style="padding:4px 8px;font-size:12px;margin-right:4px" onclick="inspectAttempt('${tk.task_id}','${aid}')">${aid}</button>`).join('') || '-'}</td>
         </tr>
       `).join('');
+    }
+
+    async function refreshAll() {
+      const [ov, tk] = await Promise.all([
+        fetch('/api/overview').then(r => r.json()),
+        fetch('/api/tasks?limit=30').then(r => r.json()),
+      ]);
+      OVERVIEW = ov;
+      TASKS = tk.tasks || [];
+      renderAllData();
     }
 
     async function applyPreset(presetName) {
@@ -346,7 +500,7 @@
         headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
         body: JSON.stringify({ roles: { preset: presetName } }),
       }).then(r => r.json());
-      document.getElementById('saveMsg').textContent = res.ok ? `已切换到预设 ${presetName}` : `保存失败: ${res.error}`;
+      document.getElementById('saveMsg').textContent = res.ok ? t('savedPreset')(presetName) : t('saveFail')(res.error);
       await refreshAll();
     }
 
@@ -361,7 +515,7 @@
         headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
         body: JSON.stringify({ roles }),
       }).then(r => r.json());
-      document.getElementById('saveMsg').textContent = res.ok ? '角色配置已保存' : `保存失败: ${res.error}`;
+      document.getElementById('saveMsg').textContent = res.ok ? t('savedCustom') : t('saveFail')(res.error);
       await refreshAll();
     }
 
@@ -372,15 +526,22 @@
       document.getElementById('detailPre').textContent = JSON.stringify(res, null, 2);
     }
 
-    async function loadHost(host) {
-      document.querySelectorAll('#hostBtns button').forEach(b => b.classList.toggle('active-host', b.dataset.host === host));
-      const res = await fetch('/api/hosts/' + encodeURIComponent(host)).then(r => r.json());
-      CURRENT_HOST = res;
-      document.getElementById('hostTitle').textContent = res.title || host;
-      document.getElementById('hostMeta').textContent = `目标文件: ${res.file_hint}  |  一键命令: ${res.command_hint}`;
-      document.getElementById('hostSteps').innerHTML = (res.steps || []).map(s => `<li>${s}</li>`).join('');
+    function renderHostView() {
+      if (!CURRENT_HOST) return;
+      const res = CURRENT_HOST;
+      document.getElementById('hostTitle').textContent = LANG === 'en' ? (res.title_en || res.title) : (res.title_zh || res.title);
+      document.getElementById('hostMeta').textContent = t('metaLine')(res.file_hint, res.command_hint);
+      const steps = LANG === 'en' ? (res.steps_en || res.steps || []) : (res.steps_zh || res.steps || []);
+      document.getElementById('hostSteps').innerHTML = steps.map(s => `<li>${s}</li>`).join('');
       document.getElementById('hostSnippet').textContent = res.snippet;
+    }
+
+    async function loadHost(host) {
+      ACTIVE_HOST_KEY = host;
+      document.querySelectorAll('#hostBtns button').forEach(b => b.classList.toggle('active-host', b.dataset.host === host));
+      CURRENT_HOST = await fetch('/api/hosts/' + encodeURIComponent(host)).then(r => r.json());
       document.getElementById('copyMsg').textContent = '';
+      renderHostView();
     }
 
     async function copyText(text, label) {
@@ -388,10 +549,11 @@
         await navigator.clipboard.writeText(text);
         document.getElementById('copyMsg').textContent = label;
       } catch {
-        document.getElementById('copyMsg').textContent = '复制失败，请手动选中复制';
+        document.getElementById('copyMsg').textContent = t('copyFail');
       }
     }
 
+    applyStaticText();
     refreshAll();
     loadHost('codex');
   </script>

@@ -241,62 +241,106 @@ function buildHostSnippet(host, repoRoot, nodeExe) {
   const escapedAdapter = adapterPath.replace(/\\/g, '\\\\');
 
   if (target === 'codex') {
+    const stepsZh = [
+      '在「角色配方」页选择 gpt-lead-deepseek-exec 或 gpt-lead-deepseek-api 并保存。',
+      '运行 node scripts/setup.mjs host codex 生成 codex-mcp.toml 与 AGENTS.md（或直接复制下方片段写入 ~/.codex/config.toml）。',
+      '确保已注册目标仓库：node scripts/setup.mjs register <project_id> <repo_path> --modes review,implement,integrate。',
+      '重启 Codex 会话，调用 maca_list_projects 确认 MCP 已挂载，即可开始由 GPT 主控派单给执行端。',
+    ];
+    const stepsEn = [
+      'Pick gpt-lead-deepseek-exec or gpt-lead-deepseek-api in the Roles & Presets tab and save.',
+      'Run node scripts/setup.mjs host codex to generate codex-mcp.toml & AGENTS.md (or paste the snippet below into ~/.codex/config.toml).',
+      'Register your target repo: node scripts/setup.mjs register <project_id> <repo_path> --modes review,implement,integrate.',
+      'Restart Codex and call maca_list_projects to confirm the MCP server is mounted.',
+    ];
     return {
       host: 'codex',
       title: 'Codex CLI / App (GPT 主控)',
-      file_hint: '~/.codex/config.toml & 项目根目录 AGENTS.md',
+      title_zh: 'Codex CLI / App (GPT 主控)',
+      title_en: 'Codex CLI / App (GPT Controller)',
+      file_hint: '~/.codex/config.toml & AGENTS.md',
       command_hint: 'node scripts/setup.mjs host codex',
-      steps: [
-        '在「角色配方」页选择 gpt-lead-deepseek-exec 或 gpt-lead-deepseek-api 并保存。',
-        '运行 node scripts/setup.mjs host codex 生成 codex-mcp.toml 与 AGENTS.md（或直接复制下方片段写入 ~/.codex/config.toml）。',
-        '确保已注册目标仓库：node scripts/setup.mjs register <project_id> <repo_path> --modes review,implement,integrate。',
-        '重启 Codex 会话，调用 maca_list_projects 确认 MCP 已挂载，即可开始由 GPT 主控派单给执行端。',
-      ],
+      steps: stepsZh,
+      steps_zh: stepsZh,
+      steps_en: stepsEn,
       snippet: `[mcp_servers.maca]\ncommand = "${escapedNode}"\nargs = ["${escapedAdapter}"]\nstartup_timeout_sec = 30\ntool_timeout_sec = 960\n`,
     };
   }
   if (target === 'claude') {
+    const stepsZh = [
+      '在「角色配方」页选择 claude-lead-codex-exec（或自定义角色）并保存。',
+      '在目标项目根目录运行 node scripts/setup.mjs host claude --out <repo_path> 生成 .mcp.json 与 CLAUDE.md。',
+      '确保目标仓库已通过 node scripts/setup.mjs register 完成注册，并配置允许的验证命令。',
+      '重新打开 Claude Code，批准 maca MCP 服务后，执行 maca_list_projects 验证连通。',
+    ];
+    const stepsEn = [
+      'Pick claude-lead-codex-exec (or custom roles) in the Roles & Presets tab and save.',
+      'Run node scripts/setup.mjs host claude --out <repo_path> to generate .mcp.json & CLAUDE.md.',
+      'Register your target repository via node scripts/setup.mjs register with approved verify binaries.',
+      'Reopen Claude Code, approve the maca MCP server, and call maca_list_projects to verify.',
+    ];
     return {
       host: 'claude',
       title: 'Claude Code (Claude 主控)',
-      file_hint: '项目根目录 .mcp.json & CLAUDE.md',
+      title_zh: 'Claude Code (Claude 主控)',
+      title_en: 'Claude Code (Claude Controller)',
+      file_hint: '.mcp.json & CLAUDE.md',
       command_hint: 'node scripts/setup.mjs host claude',
-      steps: [
-        '在「角色配方」页选择 claude-lead-codex-exec（或自定义角色）并保存。',
-        '在目标项目根目录运行 node scripts/setup.mjs host claude --out <repo_path> 生成 .mcp.json 与 CLAUDE.md。',
-        '确保目标仓库已通过 node scripts/setup.mjs register 完成注册，并配置允许的验证命令。',
-        '重新打开 Claude Code，批准 maca MCP 服务后，执行 maca_list_projects 验证连通。',
-      ],
+      steps: stepsZh,
+      steps_zh: stepsZh,
+      steps_en: stepsEn,
       snippet: JSON.stringify({ mcpServers: { maca: { command: nodeExe, args: [adapterPath] } } }, null, 2),
     };
   }
   if (target === 'cursor') {
+    const stepsZh = [
+      '在「角色配方」页选定 Reviewer 与 Executor 适配器并保存。',
+      '运行 node scripts/setup.mjs host cursor --out <repo_path> 生成 .cursor/mcp.json 与规则文件。',
+      '确认目标仓库已在 MACA 注册表中登记（可在「双端总览」查看已注册项目）。',
+      '在 Cursor Settings → MCP 中刷新并启用 maca，随后在对话中直接调用 maca_* 工具。',
+    ];
+    const stepsEn = [
+      'Choose your Reviewer and Executor adapters in the Roles & Presets tab and save.',
+      'Run node scripts/setup.mjs host cursor --out <repo_path> to generate .cursor/mcp.json & maca.mdc.',
+      'Confirm your target repo is registered (visible under Overview → Registered Projects).',
+      'Refresh MCP servers in Cursor Settings → MCP, enable maca, and call maca_* tools.',
+    ];
     return {
       host: 'cursor',
       title: 'Cursor (IDE 主控)',
-      file_hint: '项目根目录 .cursor/mcp.json & .cursor/rules/maca.mdc',
+      title_zh: 'Cursor (IDE 主控)',
+      title_en: 'Cursor (IDE Controller)',
+      file_hint: '.cursor/mcp.json & .cursor/rules/maca.mdc',
       command_hint: 'node scripts/setup.mjs host cursor',
-      steps: [
-        '在「角色配方」页选定 Reviewer 与 Executor 适配器并保存。',
-        '运行 node scripts/setup.mjs host cursor --out <repo_path> 生成 .cursor/mcp.json 与规则文件。',
-        '确认目标仓库已在 MACA 注册表中登记（可在「双端总览」查看已注册项目）。',
-        '在 Cursor Settings → MCP 中刷新并启用 maca，随后在对话中直接调用 maca_* 工具。',
-      ],
+      steps: stepsZh,
+      steps_zh: stepsZh,
+      steps_en: stepsEn,
       snippet: JSON.stringify({ mcpServers: { maca: { command: nodeExe, args: [adapterPath] } } }, null, 2),
     };
   }
   if (target === 'antigravity') {
+    const stepsZh = [
+      '运行 node scripts/setup.mjs（或 host antigravity）自动渲染插件目录与 SKILL.md。',
+      '在「角色配方」页选择 antigravity-lead-gpt-exec 或 antigravity-lead-deepseek-exec 并保存。',
+      '用 node scripts/setup.mjs register <project_id> <repo_path> 注册项目并运行 node scripts/setup.mjs doctor 检查健康度。',
+      '在 Antigravity 新开对话并确认 Codex Orchestrator 插件已启用，即可使用 /codex-orchestrator 协作流。',
+    ];
+    const stepsEn = [
+      'Run node scripts/setup.mjs (or host antigravity) to render the plugin bundle & SKILL.md.',
+      'Select antigravity-lead-gpt-exec or antigravity-lead-deepseek-exec in Roles & Presets and save.',
+      'Register your project with node scripts/setup.mjs register <project_id> <repo_path> and check doctor.',
+      'Start a new Antigravity conversation with the plugin enabled and invoke /codex-orchestrator.',
+    ];
     return {
       host: 'antigravity',
       title: 'Google Antigravity (Gemini 主控)',
+      title_zh: 'Google Antigravity (Gemini 主控)',
+      title_en: 'Google Antigravity (Gemini Controller)',
       file_hint: '~/.gemini/config/plugins/codex-orchestrator/mcp_config.json',
       command_hint: 'node scripts/setup.mjs host antigravity',
-      steps: [
-        '运行 node scripts/setup.mjs（或 host antigravity）自动渲染插件目录与 SKILL.md。',
-        '在「角色配方」页选择 antigravity-lead-gpt-exec 或 antigravity-lead-deepseek-exec 并保存。',
-        '用 node scripts/setup.mjs register <project_id> <repo_path> 注册项目并运行 node scripts/setup.mjs doctor 检查健康度。',
-        '在 Antigravity 新开对话并确认 Codex Orchestrator 插件已启用，即可使用 /codex-orchestrator 协作流。',
-      ],
+      steps: stepsZh,
+      steps_zh: stepsZh,
+      steps_en: stepsEn,
       snippet: JSON.stringify({ mcpServers: { 'codex-orchestrator': { command: nodeExe, args: [adapterPath], timeoutSeconds: 960 } } }, null, 2),
     };
   }
