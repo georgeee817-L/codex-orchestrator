@@ -50,8 +50,11 @@ export function resolveDshLaunchTarget(dshExe, prefixArgs = []) {
     const resourcesDir = path.resolve(binDir, '..', '..', '..');
     const appRoot = path.resolve(resourcesDir, '..');
     const hostExe = path.join(appRoot, 'DeepSeek Harness.exe');
-    const cliJs = path.join(resourcesDir, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
-    if (fs.existsSync(hostExe) && fs.existsSync(cliJs)) {
+    const appArchive = path.join(resourcesDir, 'app.asar');
+    const cliJs = path.join(appArchive, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
+    // Plain Node cannot see paths inside the archive. Electron resolves them at launch.
+    const hasCli = fs.statSync(appArchive, { throwIfNoEntry: false })?.isFile() || fs.existsSync(cliJs);
+    if (fs.existsSync(hostExe) && hasCli) {
       return {
         exe: hostExe,
         prefixArgs: ['--expose-internals', cliJs, ...prefixArgs],
