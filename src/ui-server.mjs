@@ -8,13 +8,27 @@ import { resolveDeepSeekConfig } from './adapters/deepseek-harness.mjs';
 import { resolveDshConfig } from './adapters/dsh-cli.mjs';
 import { listAdapters } from './adapters/index.mjs';
 import { BUILTIN_OPENAI_COMPAT_PROVIDERS, resolveOpenAiCompatConfig } from './adapters/openai-compat.mjs';
-import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from './config.mjs';
+import {
+  loadProjectsConfig,
+  loadRuntimeConfig,
+  ORCH_ROOT,
+  readSecretsEnvMap,
+  writeSecretsEnvMap,
+} from './config.mjs';
 import { getQuotaStatus, normalizeRuntimePolicy, resolveExecutionProfile, resolveRoleBinding, ROLE_PRESETS } from './policy.mjs';
 import { buildCompactResult, readAttemptDetail } from './summary.mjs';
 import { atomicWriteJson, validateTaskId } from './workspace-manager.mjs';
 
 const UI_HTML_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui', 'index.html');
 const MAX_BODY_BYTES = 64 * 1024;
+const ALLOWED_SECRET_KEYS = new Set([
+  'DEEPSEEK_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'ZHIPU_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'OLLAMA_API_KEY',
+]);
 
 function isEnvConfigured(envVar) {
   if (!envVar || typeof envVar !== 'string') return false;
@@ -63,7 +77,7 @@ function readJsonBody(req) {
   });
 }
 
-function buildOverviewPayload({ runtime, projectsConfig }) {
+function buildOverviewPayload({ runtime, projectsConfig, resolvedRuntimePath = null }) {
   const policy = normalizeRuntimePolicy(runtime);
   const roles = resolveRoleBinding(runtime) || {
     preset: null,
@@ -184,6 +198,17 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
     shared_readonly_dirs: p.shared_readonly_dirs || [],
   }));
 
+  const secretsMap = readSecretsEnvMap(path.dirname(resolvedRuntimePath || path.join(ORCH_ROOT, 'config', 'runtime.json')));
+  const secretStatuses = [...ALLOWED_SECRET_KEYS].map((k) => {
+    const inFile = secretsMap.has(k);
+    const inEnv = isEnvConfigured(k);
+    return {
+      key: k,
+      configured: inFile || inEnv,
+      source: inFile ? 'secrets.env' : inEnv ? 'process_env' : 'missing',
+    };
+  });
+
   return {
     brand: 'MACA — Multi-Agent Cooperative Architects',
     roles,
@@ -191,6 +216,7 @@ function buildOverviewPayload({ runtime, projectsConfig }) {
     presets: ROLE_PRESETS,
     adapters,
     openai_compat_providers: compatProviders,
+    secrets_status: secretStatuses,
     quota,
     projects,
   };
@@ -561,7 +587,7 @@ export async function startUiServer({
 
       if (req.method === 'GET' && pathname === '/api/overview') {
         const { rt, pj } = getLiveConfig();
-        return sendJson(res, 200, buildOverviewPayload({ runtime: rt, projectsConfig: pj }));
+        return sendJson(res, 200, buildOverviewPayload({ runtime: rt, projectsConfig: pj, resolvedRuntimePath }));
       }
 
       if (req.method === 'GET' && pathname === '/api/tasks') {
@@ -607,6 +633,37 @@ export async function startUiServer({
         atomicWriteJson(resolvedRuntimePath, updated);
         if (runtime) runtime.roles = nextRoles;
         return sendJson(res, 200, { ok: true, roles: validated });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/secrets') {
+        const supplied = req.headers['x-maca-token'];
+        if (typeof supplied !== 'string' || supplied !== token) {
+          return sendJson(res, 403, { error: 'Invalid or missing X-MACA-Token' });
+        }
+        const body = await readJsonBody(req);
+        const key = typeof body?.key === 'string' ? body.key.trim() : '';
+        if (!ALLOWED_SECRET_KEYS.has(key)) {
+          return sendJson(res, 400, {
+            error: `Unsupported secret key '${key}': expected one of ${[...ALLOWED_SECRET_KEYS].join(', ')}`,
+          });
+        }
+        const action = body?.action === 'delete' ? 'delete' : 'set';
+        const configDir = path.dirname(resolvedRuntimePath);
+        const map = readSecretsEnvMap(configDir);
+        if (action === 'delete') {
+          map.delete(key);
+          writeSecretsEnvMap(map, configDir);
+          delete process.env[key];
+          return sendJson(res, 200, { ok: true, key, configured: false, source: 'missing' });
+        }
+        const value = typeof body?.value === 'string' ? body.value.trim() : '';
+        if (value.length < 6 || /[\r\n]/.test(value)) {
+          return sendJson(res, 400, { error: 'API key must be a single-line string of at least 6 characters' });
+        }
+        map.set(key, value);
+        writeSecretsEnvMap(map, configDir);
+        process.env[key] = value;
+        return sendJson(res, 200, { ok: true, key, configured: true, source: 'secrets.env' });
       }
 
       return sendJson(res, 404, { error: `Not found: ${pathname}` });

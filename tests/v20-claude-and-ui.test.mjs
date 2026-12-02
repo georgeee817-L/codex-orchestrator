@@ -215,6 +215,33 @@ test('V20.4: local MACA UI server enforces loopback token auth, never leaks API 
     assert.ok(hostJson.auto_setup_prompt_zh.includes('<PROJECT_ID>'));
     assert.ok(hostJson.auto_setup_prompt_en.includes('<REPO_PATH>'));
     assert.ok(hostJson.daily_prompt_zh.includes('maca_implement'));
+
+    // 6. POST /api/secrets requires token, writes local secrets.env without echoing value, and deletes cleanly
+    const secUnauth = await fetch(`${srv.url}/api/secrets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set', key: 'DASHSCOPE_API_KEY', value: 'local-fixture-qwen-secret-888' }),
+    });
+    assert.equal(secUnauth.status, 403);
+
+    const secSet = await fetch(`${srv.url}/api/secrets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-MACA-Token': srv.token },
+      body: JSON.stringify({ action: 'set', key: 'DASHSCOPE_API_KEY', value: 'local-fixture-qwen-secret-888' }),
+    });
+    assert.equal(secSet.status, 200);
+    const secSetText = await secSet.text();
+    assert.ok(!secSetText.includes('local-fixture-qwen-secret-888'));
+    assert.equal(JSON.parse(secSetText).configured, true);
+    assert.ok(fs.existsSync(path.join(tmp, 'secrets.env')));
+
+    const secDel = await fetch(`${srv.url}/api/secrets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-MACA-Token': srv.token },
+      body: JSON.stringify({ action: 'delete', key: 'DASHSCOPE_API_KEY' }),
+    });
+    assert.equal(secDel.status, 200);
+    assert.equal(JSON.parse(await secDel.text()).configured, false);
   } finally {
     if (prevSecret === undefined) delete process.env.DEEPSEEK_API_KEY;
     else process.env.DEEPSEEK_API_KEY = prevSecret;

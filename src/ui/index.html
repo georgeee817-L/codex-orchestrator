@@ -152,6 +152,26 @@
           <span id="saveMsg" class="muted"></span>
         </div>
       </div>
+
+      <div class="card" style="margin-top:16px">
+        <h3 id="hSecrets"></h3>
+        <div class="muted" id="subSecrets" style="margin-bottom:12px"></div>
+        <div class="row" style="margin-bottom:12px" id="secretPills"></div>
+        <div class="row">
+          <select id="selSecretKey" style="min-width:210px">
+            <option value="DEEPSEEK_API_KEY">DEEPSEEK_API_KEY</option>
+            <option value="DASHSCOPE_API_KEY">DASHSCOPE_API_KEY (Qwen)</option>
+            <option value="ZHIPU_API_KEY">ZHIPU_API_KEY (GLM)</option>
+            <option value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY (Claude)</option>
+            <option value="OPENAI_API_KEY">OPENAI_API_KEY (OpenAI)</option>
+            <option value="OLLAMA_API_KEY">OLLAMA_API_KEY (Ollama)</option>
+          </select>
+          <input id="inpSecretVal" type="password" autocomplete="off" style="flex:1;min-width:240px" placeholder="sk-..." />
+          <button class="btn" id="btnSaveSecret" onclick="saveSecret()"></button>
+          <button class="btn secondary" id="btnDelSecret" onclick="deleteSecret()"></button>
+        </div>
+        <div id="secretMsg" class="muted" style="margin-top:8px"></div>
+      </div>
     </section>
 
     <section id="tab-tasks" class="hidden">
@@ -288,6 +308,13 @@
         lblRev: 'Reviewer 只读审查适配器',
         lblExec: 'Executor 隔离执行适配器',
         btnSaveRoles: '保存角色配置到 runtime.json',
+        hSecrets: '🔑 本地 API Key 配置（仅写本地 config/secrets.env，永不回显明文、已加入 .gitignore）',
+        subSecrets: '保存后 MCP 服务与 CLI 运行时会自动加载，无需手动配置 Windows 系统环境变量。',
+        btnSaveSecret: '保存 Key',
+        btnDelSecret: '清除 Key',
+        secretSaved: (k) => `已安全保存 ${k} 到本地 config/secrets.env`,
+        secretDeleted: (k) => `已清除 ${k}`,
+        secretFail: (e) => `操作失败: ${e}`,
         savedPreset: (n) => `已切换到预设 ${n}`,
         savedCustom: '角色配置已保存',
         saveFail: (e) => `保存失败: ${e}`,
@@ -356,6 +383,13 @@
         lblRev: 'Reviewer Adapter (Read-Only)',
         lblExec: 'Executor Adapter (Isolated Worktree)',
         btnSaveRoles: 'Save Roles to runtime.json',
+        hSecrets: '🔑 Local API Key Vault (Stored in gitignored config/secrets.env · Never Echoed)',
+        subSecrets: 'Automatically loaded by MACA MCP and CLI on every run — no need to edit OS environment variables.',
+        btnSaveSecret: 'Save Key',
+        btnDelSecret: 'Clear Key',
+        secretSaved: (k) => `Saved ${k} securely to local config/secrets.env`,
+        secretDeleted: (k) => `Cleared ${k}`,
+        secretFail: (e) => `Failed: ${e}`,
         savedPreset: (n) => `Switched to preset ${n}`,
         savedCustom: 'Role configuration saved',
         saveFail: (e) => `Save failed: ${e}`,
@@ -420,6 +454,10 @@
       document.getElementById('lblRev').textContent = t('lblRev');
       document.getElementById('lblExec').textContent = t('lblExec');
       document.getElementById('btnSaveRoles').textContent = t('btnSaveRoles');
+      document.getElementById('hSecrets').textContent = t('hSecrets');
+      document.getElementById('subSecrets').textContent = t('subSecrets');
+      document.getElementById('btnSaveSecret').textContent = t('btnSaveSecret');
+      document.getElementById('btnDelSecret').textContent = t('btnDelSecret');
       document.getElementById('hTasks').textContent = t('hTasks');
       document.getElementById('taskThead').innerHTML = t('taskCols').map(c => `<th>${c}</th>`).join('');
       document.getElementById('hHostWizard').textContent = t('hHostWizard');
@@ -545,6 +583,10 @@
         </div>
       `).join('');
 
+      document.getElementById('secretPills').innerHTML = (ov.secrets_status || []).map(s => `
+        <span class="pill ${s.configured ? 'ok' : 'warn'}">${s.key}: ${s.configured ? s.source : t('notConf')}</span>
+      `).join('');
+
       document.getElementById('taskRows').innerHTML = TASKS.map(tk => `
         <tr>
           <td><strong>${tk.task_id}</strong></td>
@@ -590,6 +632,34 @@
         body: JSON.stringify({ roles }),
       }).then(r => r.json());
       document.getElementById('saveMsg').textContent = res.ok ? t('savedCustom') : t('saveFail')(res.error);
+      await refreshAll();
+    }
+
+    async function saveSecret() {
+      const key = document.getElementById('selSecretKey').value;
+      const value = document.getElementById('inpSecretVal').value.trim();
+      const res = await fetch('/api/secrets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
+        body: JSON.stringify({ action: 'set', key, value }),
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('inpSecretVal').value = '';
+        document.getElementById('secretMsg').textContent = t('secretSaved')(key);
+      } else {
+        document.getElementById('secretMsg').textContent = t('secretFail')(res.error);
+      }
+      await refreshAll();
+    }
+
+    async function deleteSecret() {
+      const key = document.getElementById('selSecretKey').value;
+      const res = await fetch('/api/secrets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
+        body: JSON.stringify({ action: 'delete', key }),
+      }).then(r => r.json());
+      document.getElementById('secretMsg').textContent = res.ok ? t('secretDeleted')(key) : t('secretFail')(res.error);
       await refreshAll();
     }
 

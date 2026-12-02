@@ -4,6 +4,12 @@ orders/*
 !orders/.gitkeep
 config/runtime.json
 config/projects.json
+config/secrets.env
+.env
+.env.*
+*.pem
+*.key
+*.log
 *.tmp.*
 .env
 .env.*
