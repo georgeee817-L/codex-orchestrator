@@ -81,6 +81,15 @@
     "preset": "antigravity-lead-gpt-exec"
   },
   "adapters": {
+    "claude_code": {
+      "claude_exe": "<OPTIONAL_PATH_TO_CLAUDE_CLI>",
+      "api_key_env_var": "ANTHROPIC_API_KEY",
+      "allowed_models": [
+        "claude-haiku-4-5",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6"
+      ]
+    },
     "dsh_cli": {
       "dsh_exe": "<OPTIONAL_PATH_TO_DSH_CMD>",
       "api_key_env_var": "DEEPSEEK_API_KEY",

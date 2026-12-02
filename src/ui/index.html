@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="maca-token" content="__MACA_SESSION_TOKEN__" />
+  <title>MACA — Multi-Agent Cooperative Architects</title>
+  <style>
+    :root {
+      --bg: #0f1218; --panel: #171c26; --panel-2: #1f2634; --border: #2c3548;
+      --text: #e6edf7; --muted: #93a1b8; --accent: #5b9bff; --ok: #38c172;
+      --warn: #f5b942; --err: #f06565; --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    header h1 { margin: 0; font-size: 18px; letter-spacing: 0.3px; }
+    header .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .tabs { display: flex; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    .tab { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+    .tab.active { background: var(--panel-2); color: var(--text); border-color: var(--border); }
+    main { max-width: 1180px; margin: 20px auto; padding: 0 20px 40px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+    .card h3 { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+    .big { font-size: 20px; font-weight: 600; margin-bottom: 6px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .pill.ok { background: rgba(56,193,114,0.16); color: var(--ok); }
+    .pill.warn { background: rgba(245,185,66,0.16); color: var(--warn); }
+    .pill.err { background: rgba(240,101,101,0.16); color: var(--err); }
+    .pill.info { background: rgba(91,155,255,0.16); color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    button.btn { background: var(--accent); color: #09111f; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    button.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    select, input { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+    pre { background: #0a0d12; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; line-height: 1.5; max-height: 360px; }
+    .hidden { display: none; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .preset-card { cursor: pointer; transition: border-color 0.15s; }
+    .preset-card:hover, .preset-card.selected { border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>MACA — Multi-Agent Cooperative Architects</h1>
+      <div class="sub">Local Delivery Gate Dashboard · Loopback 127.0.0.1 Only · Zero Secret Exposure</div>
+    </div>
+    <div class="row">
+      <span id="statusBadge" class="pill info">Loading...</span>
+      <button class="btn secondary" onclick="refreshAll()">刷新状态</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="overview">双端总览</button>
+    <button class="tab" data-tab="roles">角色配方</button>
+    <button class="tab" data-tab="tasks">任务与验收</button>
+    <button class="tab" data-tab="hosts">宿主接入</button>
+  </nav>
+
+  <main>
+    <section id="tab-overview">
+      <div class="grid" id="roleCards"></div>
+      <div class="card" style="margin-top:16px">
+        <h3>适配器与模型就绪度（绝不回显明文 Key）</h3>
+        <table>
+          <thead><tr><th>Adapter</th><th>就绪状态</th><th>鉴权方式</th><th>能力特性</th></tr></thead>
+          <tbody id="adapterRows"></tbody>
+        </table>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h3>24h 配额统计与已注册项目</h3>
+        <div id="quotaSummary" class="muted" style="margin-bottom:10px"></div>
+        <table>
+          <thead><tr><th>Project ID</th><th>允许模式</th><th>隔离目录</th><th>路径</th></tr></thead>
+          <tbody id="projectRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-roles" class="hidden">
+      <div class="card">
+        <h3>内置角色配方（一键切换）</h3>
+        <div class="grid" id="presetCards"></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h3>自定义三角色绑定</h3>
+        <div class="grid" style="margin-bottom:14px">
+          <div>
+            <div class="muted">Controller 主控宿主</div>
+            <select id="selController" style="width:100%;margin-top:6px">
+              <option value="antigravity">antigravity (Gemini)</option>
+              <option value="codex">codex (GPT)</option>
+              <option value="claude">claude (Claude Code)</option>
+              <option value="cursor">cursor</option>
+            </select>
+          </div>
+          <div>
+            <div class="muted">Reviewer 只读审查适配器</div>
+            <select id="selReviewer" style="width:100%;margin-top:6px">
+              <option value="controller_self">controller_self (主控自审)</option>
+              <option value="codex-cli">codex-cli</option>
+              <option value="claude-code">claude-code</option>
+              <option value="dsh-cli">dsh-cli</option>
+              <option value="openai-compat">openai-compat</option>
+            </select>
+          </div>
+          <div>
+            <div class="muted">Executor 隔离执行适配器</div>
+            <select id="selExecutor" style="width:100%;margin-top:6px">
+              <option value="codex-cli">codex-cli</option>
+              <option value="dsh-cli">dsh-cli</option>
+              <option value="openai-compat">openai-compat</option>
+              <option value="claude-code">claude-code</option>
+              <option value="deepseek-harness">deepseek-harness</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn" onclick="saveCustomRoles()">保存角色配置到 runtime.json</button>
+          <span id="saveMsg" class="muted"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-tasks" class="hidden">
+      <div class="card">
+        <h3>最近工单与验收证据</h3>
+        <table>
+          <thead><tr><th>Task ID</th><th>项目</th><th>模式</th><th>Adapter / 模型</th><th>状态</th><th>耗时</th><th>详情</th></tr></thead>
+          <tbody id="taskRows"></tbody>
+        </table>
+      </div>
+      <div class="card hidden" id="detailCard" style="margin-top:16px">
+        <h3 id="detailTitle">Attempt Detail</h3>
+        <pre id="detailPre"></pre>
+      </div>
+    </section>
+
+    <section id="tab-hosts" class="hidden">
+      <div class="card">
+        <h3>多主控宿主 MCP 接入向导</h3>
+        <div class="row" style="margin-bottom:12px">
+          <button class="btn secondary" onclick="loadHost('codex')">Codex (GPT)</button>
+          <button class="btn secondary" onclick="loadHost('claude')">Claude Code</button>
+          <button class="btn secondary" onclick="loadHost('cursor')">Cursor</button>
+          <button class="btn secondary" onclick="loadHost('antigravity')">Antigravity</button>
+        </div>
+        <div id="hostMeta" class="muted" style="margin-bottom:8px"></div>
+        <pre id="hostSnippet">选择上方宿主查看 MCP 配置片段</pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN = document.querySelector('meta[name="maca-token"]').content;
+    let OVERVIEW = null;
+
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        ['overview', 'roles', 'tasks', 'hosts'].forEach(id => {
+          document.getElementById('tab-' + id).classList.toggle('hidden', id !== btn.dataset.tab);
+        });
+      });
+    });
+
+    function statusClass(s) {
+      if (['verified_ready_to_apply', 'applied'].includes(s)) return 'ok';
+      if (['running', 'starting'].includes(s)) return 'info';
+      if (['rate_limited', 'timed_out', 'verify_failed'].includes(s)) return 'warn';
+      return 'err';
+    }
+
+    async function refreshAll() {
+      const [ov, tk] = await Promise.all([
+        fetch('/api/overview').then(r => r.json()),
+        fetch('/api/tasks?limit=30').then(r => r.json()),
+      ]);
+      OVERVIEW = ov;
+      document.getElementById('statusBadge').textContent = ov.quota?.in_cooldown ? 'ChatGPT 冷却中' : 'Healthy';
+      document.getElementById('statusBadge').className = 'pill ' + (ov.quota?.in_cooldown ? 'warn' : 'ok');
+
+      const r = ov.roles || {};
+      document.getElementById('roleCards').innerHTML = `
+        <div class="card"><h3>Controller 主控</h3><div class="big">${r.controller || 'antigravity'}</div><div class="muted">Preset: ${r.preset || 'custom'}</div></div>
+        <div class="card"><h3>Reviewer 审查</h3><div class="big">${r.reviewer?.adapter || 'codex-cli'}</div><div class="muted">${r.reviewer?.model || 'default / self'}</div></div>
+        <div class="card"><h3>Executor 执行</h3><div class="big">${r.executor?.adapter || 'codex-cli'}</div><div class="muted">${r.executor?.provider ? r.executor.provider + ' / ' : ''}${r.executor?.model || 'profile default'}</div></div>
+      `;
+
+      document.getElementById('selController').value = r.controller || 'antigravity';
+      document.getElementById('selReviewer').value = r.reviewer?.adapter || 'codex-cli';
+      document.getElementById('selExecutor').value = r.executor?.adapter || 'codex-cli';
+
+      document.getElementById('adapterRows').innerHTML = (ov.adapters || []).map(a => `
+        <tr>
+          <td><strong>${a.id}</strong></td>
+          <td><span class="pill ${a.configured ? 'ok' : 'warn'}">${a.configured ? 'Ready' : 'Not Configured'}</span></td>
+          <td>${a.auth_summary || ''} ${a.api_key_env_var ? '(' + (a.api_key_configured ? 'ENV OK' : 'ENV Missing') + ')' : ''}</td>
+          <td class="muted">${a.capabilities.supports_resume ? 'resume ' : ''}${a.capabilities.supports_native_sandbox ? 'sandbox ' : ''}${a.capabilities.uses_child_pid ? 'pid' : 'http'}</td>
+        </tr>
+      `).join('');
+
+      const q = ov.quota?.totals_24h || {};
+      document.getElementById('quotaSummary').textContent =
+        `24h 运行: ${q.runs || 0} 次 | Deep: ${q.deep_runs || 0} 次 | Input: ${(q.input_tokens || 0).toLocaleString()} | Cached: ${(q.cached_input_tokens || 0).toLocaleString()} | Output: ${(q.output_tokens || 0).toLocaleString()}`;
+
+      document.getElementById('projectRows').innerHTML = (ov.projects || []).map(p => `
+        <tr><td><strong>${p.project_id}</strong></td><td>${p.allowed_modes.join(', ')}</td><td>${p.shared_readonly_dirs.join(', ') || '-'}</td><td class="muted">${p.root_path}</td></tr>
+      `).join('');
+
+      document.getElementById('presetCards').innerHTML = Object.entries(ov.presets || {}).map(([name, p]) => `
+        <div class="card preset-card ${r.preset === name ? 'selected' : ''}" onclick="applyPreset('${name}')">
+          <h3>${name}</h3>
+          <div class="muted">Controller: <strong>${p.controller}</strong></div>
+          <div class="muted">Reviewer: <strong>${p.reviewer.adapter}</strong> ${p.reviewer.model || ''}</div>
+          <div class="muted">Executor: <strong>${p.executor.adapter}</strong> ${p.executor.model || ''}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('taskRows').innerHTML = (tk.tasks || []).map(t => `
+        <tr>
+          <td><strong>${t.task_id}</strong></td>
+          <td>${t.project_id}</td>
+          <td>${t.mode}</td>
+          <td>${t.adapter}${t.provider ? ':' + t.provider : ''} / ${t.model || '-'}</td>
+          <td><span class="pill ${statusClass(t.status)}">${t.status}</span></td>
+          <td>${t.duration_ms != null ? (t.duration_ms / 1000).toFixed(1) + 's' : '-'}</td>
+          <td>${(t.attempt_ids || []).map(aid => `<button class="btn secondary" style="padding:3px 7px;font-size:11px;margin-right:4px" onclick="inspectAttempt('${t.task_id}','${aid}')">${aid}</button>`).join('') || '-'}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function applyPreset(presetName) {
+      const res = await fetch('/api/roles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
+        body: JSON.stringify({ roles: { preset: presetName } }),
+      }).then(r => r.json());
+      document.getElementById('saveMsg').textContent = res.ok ? `已切换到预设 ${presetName}` : `保存失败: ${res.error}`;
+      await refreshAll();
+    }
+
+    async function saveCustomRoles() {
+      const roles = {
+        controller: document.getElementById('selController').value,
+        reviewer: { adapter: document.getElementById('selReviewer').value },
+        executor: { adapter: document.getElementById('selExecutor').value },
+      };
+      const res = await fetch('/api/roles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-MACA-Token': TOKEN },
+        body: JSON.stringify({ roles }),
+      }).then(r => r.json());
+      document.getElementById('saveMsg').textContent = res.ok ? '角色配置已保存' : `保存失败: ${res.error}`;
+      await refreshAll();
+    }
+
+    async function inspectAttempt(taskId, attemptId) {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/attempts/${encodeURIComponent(attemptId)}`).then(r => r.json());
+      document.getElementById('detailCard').classList.remove('hidden');
+      document.getElementById('detailTitle').textContent = `${taskId} · Attempt ${attemptId}`;
+      document.getElementById('detailPre').textContent = JSON.stringify(res, null, 2);
+    }
+
+    async function loadHost(host) {
+      const res = await fetch('/api/hosts/' + encodeURIComponent(host)).then(r => r.json());
+      document.getElementById('hostMeta').textContent = `目标文件: ${res.file_hint}  |  一键生成命令: ${res.command_hint}`;
+      document.getElementById('hostSnippet').textContent = res.snippet;
+    }
+
+    refreshAll();
+    loadHost('codex');
+  </script>
+</body>
+</html>

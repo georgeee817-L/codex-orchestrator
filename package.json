@@ -14,6 +14,7 @@
     "demo:contract": "node examples/contract-mismatch-demo/run-demo.mjs",
     "report:metrics": "node scripts/benchmark-report.mjs",
     "compare:workflows": "node scripts/compare-workflows.mjs",
+    "ui": "node src/cli.mjs ui",
     "mcp": "node src/mcp-adapter.mjs",
     "test": "node --test tests/*.test.mjs"
   }

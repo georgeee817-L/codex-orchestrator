@@ -7,6 +7,7 @@ import {
   normalizeAccountWindow,
   readAccountRateLimits,
 } from './account-quota.mjs';
+import { resolveClaudeConfig } from './adapters/claude-code.mjs';
 import { resolveDeepSeekConfig } from './adapters/deepseek-harness.mjs';
 import { resolveDshConfig } from './adapters/dsh-cli.mjs';
 import { getAdapter } from './adapters/index.mjs';
@@ -157,6 +158,7 @@ function collectSecretValues(policy, runtime = null, provider = null) {
   if (runtime) {
     addEnv(resolveDeepSeekConfig(runtime).api_key_env_var);
     addEnv(resolveDshConfig(runtime).api_key_env_var);
+    addEnv(resolveClaudeConfig(runtime).api_key_env_var);
     if (provider) {
       try {
         addEnv(resolveOpenAiCompatConfig(runtime, provider).api_key_env_var);
@@ -376,9 +378,11 @@ export async function executeRunOrder(orderFilePath, { runtime, projectsConfig, 
             env_var:
               adapter.id === 'dsh-cli'
                 ? resolveDshConfig(runtime).api_key_env_var
-                : adapter.id === 'openai-compat'
-                  ? resolveOpenAiCompatConfig(runtime, resolvedProfile.provider, resolvedProfile.profile).api_key_env_var
-                  : resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var,
+                : adapter.id === 'claude-code'
+                  ? resolveClaudeConfig(runtime).api_key_env_var
+                  : adapter.id === 'openai-compat'
+                    ? resolveOpenAiCompatConfig(runtime, resolvedProfile.provider, resolvedProfile.profile).api_key_env_var
+                    : resolveDeepSeekConfig(runtime, resolvedProfile.profile).api_key_env_var,
           };
 
     if (adapter.id === 'codex-cli' && auth.method === 'chatgpt' && quotaStatus.in_cooldown && !order.ignore_cooldown) {
@@ -1273,7 +1277,18 @@ async function main() {
       return print(res, 0);
     }
 
-    return print({ error: 'Usage: cli.mjs <run|estimate|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota|models> ...' }, 1);
+    if (cmd === 'ui') {
+      const { startUiServer } = await import('./ui-server.mjs');
+      let port = 4790;
+      for (let i = 1; i < argv.length; i++) {
+        if (argv[i] === '--port' && argv[i + 1]) port = Number(argv[++i]);
+      }
+      const srv = await startUiServer({ port, runtime, projectsConfig });
+      process.stdout.write(`MACA local dashboard running at ${srv.url} (loopback only; press Ctrl+C to stop)\n`);
+      return;
+    }
+
+    return print({ error: 'Usage: cli.mjs <run|estimate|verify|apply|integrate|status|cancel|unlock|cleanup|doctor|quota|models|ui> ...' }, 1);
   } catch (err) {
     return print({ error: String(err?.message || err) }, 1);
   }

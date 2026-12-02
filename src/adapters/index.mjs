@@ -1,3 +1,4 @@
+import { claudeCodeAdapter } from './claude-code.mjs';
 import { codexCliAdapter } from './codex-cli.mjs';
 import { deepseekHarnessAdapter } from './deepseek-harness.mjs';
 import { dshCliAdapter } from './dsh-cli.mjs';
@@ -8,6 +9,7 @@ export const VIRTUAL_ADAPTERS = new Set(['controller_self']);
 
 const REGISTRY = new Map([
   [codexCliAdapter.id, codexCliAdapter],
+  [claudeCodeAdapter.id, claudeCodeAdapter],
   [dshCliAdapter.id, dshCliAdapter],
   [deepseekHarnessAdapter.id, deepseekHarnessAdapter],
   [openaiCompatAdapter.id, openaiCompatAdapter],

@@ -6,6 +6,7 @@ export function booleanFlag(value, field) {
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { CLAUDE_TIER_DEFAULTS } from './adapters/claude-code.mjs';
 import { DEEPSEEK_TIER_DEFAULTS } from './adapters/deepseek-harness.mjs';
 import { DSH_TIER_DEFAULTS } from './adapters/dsh-cli.mjs';
 import { DEFAULT_ADAPTER_ID, normalizeAdapterId } from './adapters/index.mjs';
@@ -525,6 +526,8 @@ export function resolveExecutionProfile({ runtime = {}, order = {} }) {
     model = DEEPSEEK_TIER_DEFAULTS[profileName]?.model || roleSlot?.model || 'deepseek-reasoner';
   } else if (adapter === 'dsh-cli' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'dsh-cli') {
     model = DSH_TIER_DEFAULTS[profileName]?.model || roleSlot?.model || 'deepseek-reasoner';
+  } else if (adapter === 'claude-code' && (modeProfile?.adapter || selectedProfile?.adapter) !== 'claude-code') {
+    model = CLAUDE_TIER_DEFAULTS[profileName]?.model || roleSlot?.model || 'claude-sonnet-4-6';
   } else if (!hasExplicitProfileAdapter && roleSlot?.model) {
     model = resolveModelAlias(roleSlot.model, policy.model_aliases);
   } else {
