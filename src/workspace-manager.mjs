@@ -270,10 +270,11 @@ export function prepareWorkspace({
     if (headRes.status !== 0) {
       throw new Error(`Existing workspace is not a valid git worktree: ${wsDir}`);
     }
+    const canonical = (p) => (fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p));
     const projCommonRaw = runGit(gitExe, projectRoot, ['rev-parse', '--git-common-dir'], stateDir).stdout.trim();
-    const projCommon = fs.realpathSync(path.resolve(projectRoot, projCommonRaw));
+    const projCommon = canonical(path.resolve(projectRoot, projCommonRaw));
     const wsCommonRaw = runGit(gitExe, wsDir, ['rev-parse', '--git-common-dir'], stateDir).stdout.trim();
-    const wsCommon = fs.realpathSync(path.resolve(wsDir, wsCommonRaw));
+    const wsCommon = canonical(path.resolve(wsDir, wsCommonRaw));
     const sameRepo = process.platform === 'win32'
       ? projCommon.toLowerCase() === wsCommon.toLowerCase()
       : projCommon === wsCommon;

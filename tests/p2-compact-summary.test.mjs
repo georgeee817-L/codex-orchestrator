@@ -62,11 +62,13 @@ process.stdin.on('end', () => {
     const longReport = 'Conclusion: Found issue at src/cli.mjs:142.\\n' + 'Detailed evidence line.\\n'.repeat(500);
     console.log(JSON.stringify({ type: 'item.completed', item: { id: '1', type: 'agent_message', text: longReport } }));
     console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 50 } }));
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
   if (behavior === 'rate_limit') {
     console.log(JSON.stringify({ type: 'error', message: '429 usage limit exceeded' }));
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const target = path.join(process.cwd(), 'app.mjs');
@@ -78,7 +80,7 @@ process.stdin.on('end', () => {
     console.log(JSON.stringify({ type: 'item.completed', item: { id: '1', type: 'agent_message', text: 'Rework fixed app.mjs to 42' } }));
   }
   console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 50, output_tokens: 20 } }));
-  process.exit(0);
+  process.exitCode = 0;
 });
 `;
   fs.writeFileSync(mockPath, script, 'utf8');
@@ -286,7 +288,7 @@ test('P2.2: MCP compact mode shrinks long reviews, preserves isError on failure,
         prompt: 'long review',
       },
     });
-    assert.equal(compactCall.result.isError, false);
+    assert.equal(compactCall.result.isError, false, compactCall.result.content?.[0]?.text || 'unexpected MCP error');
     const compactText = compactCall.result.content[0].text;
     const compactBody = JSON.parse(compactText);
     assert.equal(compactBody.compact, true);
