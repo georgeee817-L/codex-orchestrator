@@ -58,8 +58,10 @@ test('M1: rejects unknown project, disallowed mode, integrate on review-only, an
     assert.equal(ok.normalized_changes.modify[0], 'src/中文 文件.mjs');
     assert.equal(ok.sandbox_mode, 'read-only');
 
-    assert.throws(() => assertAllowedCommandBin('C:\\Windows\\System32\\cmd.exe', ok.allowed_command_bins), /allowed_command_bins/);
-    assert.throws(() => assertAllowedPromptFile('C:\\Windows\\System32\\drivers\\etc\\hosts', ok.allowed_prompt_roots), /escapes allowed_prompt_roots/);
+    const disallowedBin = process.platform === 'win32' ? 'C:\\Windows\\System32\\cmd.exe' : '/bin/sh';
+    const outsidePrompt = process.platform === 'win32' ? 'C:\\Windows\\System32\\drivers\\etc\\hosts' : '/etc/hosts';
+    assert.throws(() => assertAllowedCommandBin(disallowedBin, ok.allowed_command_bins), /allowed_command_bins/);
+    assert.throws(() => assertAllowedPromptFile(outsidePrompt, ok.allowed_prompt_roots), /escapes allowed_prompt_roots/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

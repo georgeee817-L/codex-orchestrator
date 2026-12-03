@@ -39,6 +39,7 @@ test('M6: stdio MCP adapter handles initialize, tools/list, codex_list_projects,
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(repoDir, { recursive: true });
 
+  let child;
   try {
     fs.writeFileSync(path.join(repoDir, 'app.mjs'), 'export const x = 1;\n', 'utf8');
     assert.equal(runGit(realRuntime.git_exe, repoDir, ['init', '-q']).status, 0);
@@ -82,7 +83,7 @@ test('M6: stdio MCP adapter handles initialize, tools/list, codex_list_projects,
     );
 
     const adapterPath = path.join(ORCH_ROOT, 'src', 'mcp-adapter.mjs');
-    const child = spawn(
+    child = spawn(
       realRuntime.node_exe,
       [adapterPath, '--config-dir', cfgDir, '--state-dir', stateDir],
       { cwd: ORCH_ROOT, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
@@ -152,6 +153,7 @@ test('M6: stdio MCP adapter handles initialize, tools/list, codex_list_projects,
     child.stdin.end();
     await new Promise((r) => child.on('close', r));
   } finally {
+    if (child) child.kill();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

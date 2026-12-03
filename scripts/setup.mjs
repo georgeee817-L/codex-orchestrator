@@ -127,12 +127,14 @@ export function registerProject({
   if (topRes.error || topRes.status !== 0) {
     throw new Error(`Directory is not a git repository: ${realRoot}`);
   }
-  const top = fs.realpathSync(topRes.stdout.trim());
+  const canonical = (p) => (fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p));
+  const top = canonical(topRes.stdout.trim());
+  const canonRoot = canonical(realRoot);
   const eq = process.platform === 'win32'
-    ? top.toLowerCase() === realRoot.toLowerCase()
-    : top === realRoot;
+    ? top.toLowerCase() === canonRoot.toLowerCase()
+    : top === canonRoot;
   if (!eq) {
-    throw new Error(`Project root must be git repository toplevel (${top}), not subdirectory (${realRoot})`);
+    throw new Error(`Project root must be git repository toplevel (${top}), not subdirectory (${canonRoot})`);
   }
 
   const projectsPath = configDir

@@ -176,46 +176,53 @@ test('V20.2: MCP exposes canonical maca_* tools alongside codex_* aliases and se
     assert.ok(cursorMcp.mcpServers.maca.command);
 
     // 2. MCP server exposes maca_* tools and dispatches maca_list_projects identically to codex_list_projects
-    const rtPath = path.join(tmp, 'runtime.json');
-    const pjPath = path.join(tmp, 'projects.json');
-    fs.writeFileSync(rtPath, JSON.stringify({ ...realRuntime, state_dir: path.join(tmp, 'state') }), 'utf8');
-    fs.writeFileSync(pjPath, JSON.stringify({ projects: [] }), 'utf8');
+    const cfgDir = path.join(tmp, 'config');
+    const stateDir = path.join(tmp, 'state');
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(path.join(cfgDir, 'runtime.json'), JSON.stringify({ ...realRuntime, state_dir: stateDir }), 'utf8');
+    fs.writeFileSync(path.join(cfgDir, 'projects.json'), JSON.stringify({ projects: [] }), 'utf8');
 
-    const child = spawn(realRuntime.node_exe, [path.join(ORCH_ROOT, 'src', 'mcp-adapter.mjs'), '--runtime', rtPath, '--projects', pjPath], {
-      shell: false,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    const responses = [];
-    let buf = '';
-    child.stdout.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (line) responses.push(JSON.parse(line));
+    let child;
+    try {
+      child = spawn(realRuntime.node_exe, [path.join(ORCH_ROOT, 'src', 'mcp-adapter.mjs'), '--config-dir', cfgDir, '--state-dir', stateDir], {
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const responses = [];
+      let buf = '';
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (line) responses.push(JSON.parse(line));
+        }
+      });
+      const send = (obj) => child.stdin.write(`${JSON.stringify(obj)}\n`, 'utf8');
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+      send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'maca_list_projects', arguments: {} } });
+
+      const deadline = Date.now() + 8000;
+      while (responses.length < 3 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
       }
-    });
-    const send = (obj) => child.stdin.write(`${JSON.stringify(obj)}\n`, 'utf8');
-    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
-    send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'maca_list_projects', arguments: {} } });
+      child.kill();
 
-    const deadline = Date.now() + 8000;
-    while (responses.length < 3 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(responses.length, 3);
+      const toolNames = responses[1].result.tools.map((t) => t.name);
+      assert.ok(toolNames.includes('codex_list_projects'));
+      assert.ok(toolNames.includes('maca_list_projects'));
+      assert.ok(toolNames.includes('maca_implement'));
+      assert.equal(responses[2].result.isError, false);
+      const listPayload = JSON.parse(responses[2].result.content[0].text);
+      assert.ok(Array.isArray(listPayload.projects));
+    } finally {
+      if (child) child.kill();
     }
-    child.kill();
-
-    assert.equal(responses.length, 3);
-    const toolNames = responses[1].result.tools.map((t) => t.name);
-    assert.ok(toolNames.includes('codex_list_projects'));
-    assert.ok(toolNames.includes('maca_list_projects'));
-    assert.ok(toolNames.includes('maca_implement'));
-    assert.equal(responses[2].result.isError, false);
-    const listPayload = JSON.parse(responses[2].result.content[0].text);
-    assert.ok(Array.isArray(listPayload.projects));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

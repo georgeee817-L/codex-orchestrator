@@ -141,6 +141,7 @@ test('M7: MCP adapter emits notifications/progress when progressToken is provide
   fs.mkdirSync(cfgDir, { recursive: true });
   fs.mkdirSync(stateDir, { recursive: true });
 
+  let child;
   try {
     const mockPath = path.join(tmp, 'mock-codex.mjs');
     fs.writeFileSync(
@@ -190,7 +191,7 @@ process.stdin.on('end', () => {
     );
 
     const adapterPath = path.join(ORCH_ROOT, 'src', 'mcp-adapter.mjs');
-    const child = spawn(
+    child = spawn(
       realRuntime.node_exe,
       [adapterPath, '--config-dir', cfgDir, '--state-dir', stateDir],
       { cwd: ORCH_ROOT, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
@@ -236,6 +237,7 @@ process.stdin.on('end', () => {
     child.stdin.end();
     await new Promise((r) => child.on('close', r));
   } finally {
+    if (child) child.kill();
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(repoDir, { recursive: true, force: true });
   }

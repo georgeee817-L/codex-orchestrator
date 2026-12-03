@@ -16,6 +16,6 @@
     "compare:workflows": "node scripts/compare-workflows.mjs",
     "ui": "node src/cli.mjs ui",
     "mcp": "node src/mcp-adapter.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests"
   }
 }

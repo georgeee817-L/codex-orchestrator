@@ -16,12 +16,14 @@ function checkGitToplevel(gitExe, realRoot) {
   if (res.error || res.status !== 0) {
     throw new Error(`Project root is not a valid git repository: ${realRoot}`);
   }
-  const top = fs.realpathSync(res.stdout.trim());
+  const canonical = (p) => (fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p));
+  const top = canonical(res.stdout.trim());
+  const canonRoot = canonical(realRoot);
   const eq = process.platform === 'win32'
-    ? top.toLowerCase() === realRoot.toLowerCase()
-    : top === realRoot;
+    ? top.toLowerCase() === canonRoot.toLowerCase()
+    : top === canonRoot;
   if (!eq) {
-    throw new Error(`Project root must be git repository toplevel (${top}), not subdirectory (${realRoot})`);
+    throw new Error(`Project root must be git repository toplevel (${top}), not subdirectory (${canonRoot})`);
   }
 }
 

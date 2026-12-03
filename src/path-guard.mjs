@@ -45,8 +45,8 @@ export function normalizeRelPath(relPath) {
     if (WIN_RESERVED_RE.test(seg)) {
       throw new Error(`Windows reserved device name is not allowed: ${relPath}`);
     }
-    if (/[\s.]$/.test(seg) && process.platform === 'win32') {
-      throw new Error(`Trailing space or dot in segment is not allowed on Windows: ${relPath}`);
+    if (/[\s.]$/.test(seg)) {
+      throw new Error(`Trailing space or dot in segment is not allowed: ${relPath}`);
     }
     cleanParts.push(seg);
   }
@@ -89,9 +89,13 @@ export function assertDirRealNoLinks(dirPath) {
     throw new Error(`Directory cannot be a symlink or junction: ${dirPath}`);
   }
   const real = fs.realpathSync(abs);
+  const normalizedAbs =
+    process.platform === 'darwin' && /^\/(var|tmp|etc)(\/|$)/.test(abs)
+      ? `/private${abs}`
+      : abs;
   const eq = process.platform === 'win32'
-    ? real.toLowerCase() === abs.toLowerCase()
-    : real === abs;
+    ? real.toLowerCase() === normalizedAbs.toLowerCase()
+    : real === normalizedAbs;
   if (!eq) {
     throw new Error(`Directory ancestor contains symlink or junction (${abs} -> ${real})`);
   }
