@@ -10,14 +10,14 @@ import {
   summarizeComparisonTrials,
 } from '../scripts/compare-workflows.mjs';
 import { executeUsageEstimate } from '../src/cli.mjs';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { runIntegrationGate } from '../src/integration-gate.mjs';
 import { releaseDeepRunSlot, reserveDeepRunSlot } from '../src/policy.mjs';
 import { buildCompactResult } from '../src/summary.mjs';
 import { runVerifyCommands } from '../src/verifier-applier.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function makeTempRepo() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-p3-test-'));

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { executeRunOrder } from '../src/cli.mjs';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import {
   acquireWorkspaceLock,
   forceUnlockWorkspace,
@@ -16,7 +16,7 @@ import {
   writeTaskRecord,
 } from '../src/workspace-manager.mjs';
 
-const runtime = loadRuntimeConfig();
+const runtime = loadTestRuntime();
 const gitExe = runtime.git_exe;
 
 function initTempGitRepo() {

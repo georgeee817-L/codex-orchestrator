@@ -8,11 +8,12 @@ import test from 'node:test';
 import { generateHostConfig } from '../scripts/setup.mjs';
 import { resolveOpenAiCompatConfig } from '../src/adapters/openai-compat.mjs';
 import { executeRunOrder } from '../src/cli.mjs';
-import { loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import { ORCH_ROOT } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { ROLE_PRESETS, resolveExecutionProfile, resolveRoleBinding } from '../src/policy.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function makeTempRepo() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maca-v20-'));

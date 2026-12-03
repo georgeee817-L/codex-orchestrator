@@ -156,6 +156,7 @@ export const claudeCodeAdapter = Object.freeze({
         cwd,
         env,
         shell: false,
+        detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });

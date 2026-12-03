@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildCodexArgs, runCodex } from '../src/codex-runner.mjs';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function writeMockCodex(dir) {
   const mockPath = path.join(dir, 'mock-codex.mjs');
@@ -230,7 +230,7 @@ test('M3: AbortSignal stops an observed child heartbeat and validates resume pre
       sandboxMode: 'workspace-write',
       workspaceDir: tmp,
       promptText: 'retry',
-      prevRecord: { session_id: 'thr-1', workspace_dir: 'D:\\other', base_commit: 'abc1234', mode: 'implement' },
+      prevRecord: { session_id: 'thr-1', workspace_dir: path.join(os.tmpdir(), 'm3-other-workspace'), base_commit: 'abc1234', mode: 'implement' },
     }),
     /workspace mismatch/
   );

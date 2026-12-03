@@ -6,11 +6,12 @@ import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
 import { executeRunOrder, executeStatusTask, executeVerifyTask } from '../src/cli.mjs';
-import { loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import { ORCH_ROOT } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { buildCompactResult, readAttemptDetail, validateAttemptId } from '../src/summary.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function createGitRepo(dir) {
   fs.mkdirSync(dir, { recursive: true });

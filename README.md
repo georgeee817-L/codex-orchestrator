@@ -1,4 +1,6 @@
-# MACA — Multi-Agent Cooperative Architects (`codex-orchestrator` v2.0)
+# MACA — Multi-Agent Cooperative Architects (`maca-orchestrator` v2.1)
+
+[![CI](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml)
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -29,28 +31,35 @@ When Codex CLI runs on a machine that also has the Codex Desktop App installed, 
 
 ## Prerequisites
 
-1. **Node.js** `>= 20` (tested on Node `v26.8.1`).
-2. **Git** (on Windows, portable **MinGit** or **Git for Windows** works).
-3. **OpenAI Codex CLI** (`npm install -g @openai/codex`) logged in with your ChatGPT Plus account (`codex login`).
+1. **OS**: **Windows**, **macOS**, or **Linux** (continuously verified on all 3 platforms via GitHub Actions).
+2. **Node.js** `>= 20` (tested on Node 20, 22, and 26; zero third-party npm dependencies).
+3. **Git** (on Windows, portable **MinGit** or **Git for Windows**; on macOS/Linux, system `git`).
+4. **Worker CLI / API** (pick any combination): OpenAI Codex CLI (`npm install -g @openai/codex` + `codex login`), Claude Code (`claude`), DeepSeek Harness (`dsh`), or any OpenAI-compatible API (DeepSeek / Qwen / GLM / Ollama).
 
 ---
 
 ## Quick Start (3 Steps on Any Machine)
 
 ```bash
-git clone <your-repo-url> codex-orchestrator
-cd codex-orchestrator
+git clone https://github.com/georgeee817-L/maca-orchestrator.git
+cd maca-orchestrator
 
-# 1. Auto-detect node/git/codex, generate local config/*.json, and install the Antigravity Plugin
+# Optional: verify everything works on a fresh clone (no Codex login or config/runtime.json required)
+npm test
+npm run demo:contract
+
+# 1. Auto-detect node/git/codex, generate local config/*.json, and install the host MCP config
 node scripts/setup.mjs
+#    Or generate configs for Codex / Claude Code / Cursor:
+#    node scripts/setup.mjs host codex|claude|cursor
 
-# 2. Register a Git repository you want Antigravity + Codex to work on
+# 2. Register a Git repository you want MACA to orchestrate
 #    (Add `--shared-dep node_modules` so isolated verification snapshots can copy local dependencies)
 node scripts/setup.mjs register my-app /path/to/my-app --modes review,implement,integrate --shared-dep node_modules
 
-# 3. Verify environment & tests
+# 3. Verify environment & launch the local bilingual dashboard
 node scripts/setup.mjs doctor
-npm test
+npm run ui
 ```
 
 > **Note**: Local machine files (`config/runtime.json`, `config/projects.json`, `state/`, `scratch/`) are gitignored so your personal paths and task logs are never committed. Templates live in `config/runtime.example.json` and `config/projects.example.json`.

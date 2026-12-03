@@ -1,4 +1,6 @@
-# MACA — Multi-Agent Cooperative Architects（多智能体协同架构与安全交付门禁 · v2.0）
+# MACA — Multi-Agent Cooperative Architects（多智能体协同架构与安全交付门禁 · v2.1）
+
+[![CI](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml)
 
 [English](README.md) | **简体中文**
 
@@ -29,28 +31,35 @@ Antigravity（规划 / 验收 / 集成总控）
 
 ## 环境要求
 
-1. **Node.js** `>= 20`（已在 Node `v26.8.1` 通过验证）。
-2. **Git**（Windows 下支持便携版 **MinGit** 或 **Git for Windows**）。
-3. **OpenAI Codex CLI**（`npm install -g @openai/codex`），并已使用 ChatGPT Plus 账号登录（`codex login`）。
+1. **操作系统**：**Windows**、**macOS** 或 **Linux**（通过 GitHub Actions 三平台持续验证）。
+2. **Node.js** `>= 20`（已在 Node 20 / 22 / 26 验证；零第三方 npm 依赖）。
+3. **Git**（Windows 下支持便携版 **MinGit** 或 **Git for Windows**；macOS / Linux 使用系统 `git`）。
+4. **执行 / 审查后端（按需任选）**：OpenAI Codex CLI（`npm install -g @openai/codex` + `codex login`）、Claude Code（`claude`）、DeepSeek Harness（`dsh`），或任意 OpenAI 兼容 API（DeepSeek / Qwen / GLM / Ollama）。
 
 ---
 
 ## 快速开始（3 步部署）
 
 ```bash
-git clone https://github.com/georgeee817-L/codex-orchestrator.git
-cd codex-orchestrator
+git clone https://github.com/georgeee817-L/maca-orchestrator.git
+cd maca-orchestrator
 
-# 1. 自动探测 node/git/codex，生成本地 config/*.json，并安装 Antigravity 插件
+# 可选：全新克隆即可直接运行测试与零额度契约演示（无需先登录 Codex 或生成 config/runtime.json）
+npm test
+npm run demo:contract
+
+# 1. 自动探测 node/git/codex，生成本地 config/*.json，并安装宿主插件
 node scripts/setup.mjs
+#    或为 Codex / Claude Code / Cursor 生成一键接入配置：
+#    node scripts/setup.mjs host codex|claude|cursor
 
-# 2. 注册需要 Antigravity + Codex 协作的 Git 仓库
+# 2. 注册需要 MACA 协同管理的 Git 仓库
 #    （按需添加 `--shared-dep node_modules`，让独立验收快照安全复制本地依赖）
 node scripts/setup.mjs register my-app /path/to/my-app --modes review,implement,integrate --shared-dep node_modules
 
-# 3. 检查环境健康度并运行全量测试
+# 3. 检查环境健康度并启动本地双语状态面板
 node scripts/setup.mjs doctor
-npm test
+npm run ui
 ```
 
 > **提示**：本机配置文件与运行数据（`config/runtime.json`、`config/projects.json`、`state/`、`scratch/`）均已加入 `.gitignore`，不会提交个人路径或任务日志。配置模板见 `config/runtime.example.json` 与 `config/projects.example.json`。

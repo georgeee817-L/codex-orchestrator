@@ -10,7 +10,7 @@ import {
   readAccountRateLimits,
 } from '../src/account-quota.mjs';
 import { executeUsageEstimate } from '../src/cli.mjs';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import {
   backtestOrderEstimates,
   estimateOrderUsage,
@@ -18,7 +18,7 @@ import {
 } from '../src/usage-estimate.mjs';
 import { runGit, writeTaskRecord } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function createGitRepo(dir) {
   fs.mkdirSync(dir, { recursive: true });

@@ -6,7 +6,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
 import { installPlugin } from '../scripts/setup.mjs';
-import { loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import { ORCH_ROOT } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { confirmDelivery, runIntegrationGate } from '../src/integration-gate.mjs';
 import { runVerifyCommands } from '../src/verifier-applier.mjs';
@@ -20,7 +21,7 @@ import {
   writeTaskRecord,
 } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 const gitExe = realRuntime.git_exe;
 
 function initRepo(prefix) {
@@ -107,7 +108,11 @@ test('M7: runDoctor reports ok on healthy setup and warns/fails on stale locks o
     };
 
     const okDoc = runDoctor({ runtime: rt, projectsConfig: pc, repoRoot: ORCH_ROOT, pluginBaseDir: pluginDir });
-    assert.equal(okDoc.health, 'ok');
+    if (realRuntime.has_real_codex) {
+      assert.equal(okDoc.health, 'ok');
+    } else {
+      assert.ok(okDoc.health === 'ok' || okDoc.health === 'warn', `Unexpected health without real Codex: ${okDoc.health}`);
+    }
     assert.equal(okDoc.plugin.mcp_config_valid, true);
 
     // Inject unknown_needs_reconcile task + lock -> must report fail

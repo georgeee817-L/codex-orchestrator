@@ -6,10 +6,11 @@ import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
 import { installPlugin, registerProject } from '../scripts/setup.mjs';
-import { loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import { ORCH_ROOT } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function writeMockCodex(dir) {
   const mockPath = path.join(dir, 'mock-codex.mjs');

@@ -15,9 +15,17 @@ const SAFE_ENV_KEYS = [
   'HOME',
   'TEMP',
   'TMP',
+  'TMPDIR',
   'APPDATA',
   'LOCALAPPDATA',
   'CODEX_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'LANG',
+  'LC_ALL',
+  'SHELL',
+  'USER',
+  'LOGNAME',
   'PATHEXT',
   'NUMBER_OF_PROCESSORS',
   'PROCESSOR_ARCHITECTURE',
@@ -66,12 +74,18 @@ export function killProcessTree(pid) {
   }
   try {
     process.kill(-pid, 'SIGKILL');
-    return { ok: !isPidAlive(pid), alive_after: isPidAlive(pid) };
+    return { ok: true, alive_after: false };
   } catch (err) {
+    if (err?.code === 'ESRCH') {
+      return { ok: true, alive_after: false };
+    }
     try {
       process.kill(pid, 'SIGKILL');
-      return { ok: !isPidAlive(pid), alive_after: isPidAlive(pid) };
+      return { ok: true, alive_after: false };
     } catch (e2) {
+      if (e2?.code === 'ESRCH') {
+        return { ok: true, alive_after: false };
+      }
       return { ok: false, alive_after: isPidAlive(pid), stderr: String(e2 || err) };
     }
   }
@@ -104,15 +118,18 @@ export function buildCodexArgs({ runtime, order, sandboxMode, auth = null }) {
     '--json',
     '--ignore-user-config',
     '--ignore-rules',
-    '-c',
-    `windows.sandbox="${winSandbox}"`,
+  ];
+  if (process.platform === 'win32') {
+    commonFlags.push('-c', `windows.sandbox="${winSandbox}"`);
+  }
+  commonFlags.push(
     '-c',
     `model_reasoning_effort="${effort}"`,
     '-c',
     `model_reasoning_summary="${summary}"`,
     '-c',
     `forced_login_method="${forcedLogin}"`,
-  ];
+  );
   if (order.model) {
     commonFlags.push('-m', validateModelSlug(order.model));
   }
@@ -223,6 +240,7 @@ export async function runCodex({
         cwd: workspaceDir,
         env,
         shell: false,
+        detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -484,6 +502,7 @@ export function runBoundedCommand({ cmd, args, cwd, timeoutSec = 120 }) {
       cwd,
       env,
       shell: false,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

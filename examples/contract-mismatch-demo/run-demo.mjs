@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeApplyTask, executeIntegrateProject, executeRunOrder } from '../../src/cli.mjs';
-import { loadRuntimeConfig } from '../../src/config.mjs';
+import { loadTestRuntime } from '../../tests/helpers/test-runtime.mjs';
 import { confirmDelivery } from '../../src/integration-gate.mjs';
 import { runGit } from '../../src/workspace-manager.mjs';
 
@@ -101,7 +101,7 @@ console.log('INTEGRATION_CONTRACT_OK:' + label);
 }
 
 export async function runContractMismatchDemo({ runtime = null } = {}) {
-  const realRuntime = runtime || loadRuntimeConfig();
+  const realRuntime = runtime || loadTestRuntime();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-orch-contract-demo-'));
   const repoDir = path.join(tmp, 'repo');
   const stateDir = path.join(tmp, 'state');

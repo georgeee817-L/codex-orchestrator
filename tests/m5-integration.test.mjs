@@ -4,11 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { executeApplyTask, executeIntegrateProject, executeVerifyTask } from '../src/cli.mjs';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { computeCandidateIdentity, confirmDelivery, runIntegrationGate } from '../src/integration-gate.mjs';
 import { acquireWorkspaceLock, releaseWorkspaceLock, runGit, writeTaskRecord } from '../src/workspace-manager.mjs';
 
-const runtime = loadRuntimeConfig();
+const runtime = loadTestRuntime();
 const gitExe = runtime.git_exe;
 
 test('M5: catches producer/consumer mismatch, hashes gitignored files, runs in isolated snapshot, and respects locks', async () => {

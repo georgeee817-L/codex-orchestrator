@@ -7,11 +7,11 @@ import test from 'node:test';
 import { validateEndpointUrl } from '../src/adapters/deepseek-harness.mjs';
 import { getAdapter, listAdapters } from '../src/adapters/index.mjs';
 import { executeApplyTask, executeCancelTask, executeRunOrder } from '../src/cli.mjs';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { getQuotaStatus, recordRunOutcome, resolveExecutionProfile } from '../src/policy.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function createFixtureRepo() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-v15-ds-'));

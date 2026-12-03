@@ -7,7 +7,8 @@ import readline from 'node:readline';
 import test from 'node:test';
 import { executeRunOrder } from '../src/cli.mjs';
 import { buildCodexArgs, classifyFailure } from '../src/codex-runner.mjs';
-import { loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import { ORCH_ROOT } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import {
   assertValidEffort,
@@ -20,7 +21,7 @@ import {
 import { getQuotaStatus, quotaStatePath, readQuotaState, resolveExecutionProfile } from '../src/policy.mjs';
 import { runGit } from '../src/workspace-manager.mjs';
 
-const realRuntime = loadRuntimeConfig();
+const realRuntime = loadTestRuntime();
 
 function createGitRepo(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -170,17 +171,19 @@ test('M9.2: reasoning effort unlocks max, blocks ultra, and passes resolved mode
 });
 
 test('M9.3: parseCodexModelsJson & discoverCodexModels parse real bundled catalog, strip model_messages, and handle fallback', () => {
-  const realCatalog = discoverCodexModels({ runtime: realRuntime, bundledOnly: true });
-  assert.equal(realCatalog.ok, true);
-  assert.equal(realCatalog.source, 'bundled');
-  const slugs = realCatalog.models.map((m) => m.slug);
-  assert.ok(slugs.includes('gpt-6.2-sol'), 'Real Codex bundled catalog must include gpt-6.2-sol');
-  assert.ok(slugs.includes('gpt-6.2-astra'), 'Real Codex bundled catalog must include gpt-6.2-astra');
-  const sol = realCatalog.models.find((m) => m.slug === 'gpt-6.2-sol');
-  assert.equal('model_messages' in sol, false);
-  assert.ok(sol.supported_reasoning_levels.includes('max'));
-  assert.equal(sol.supported_reasoning_levels.includes('ultra'), false);
-  assert.ok(sol.blocked_reasoning_levels.includes('ultra'));
+  if (realRuntime.has_real_codex) {
+    const realCatalog = discoverCodexModels({ runtime: realRuntime, bundledOnly: true });
+    assert.equal(realCatalog.ok, true);
+    assert.equal(realCatalog.source, 'bundled');
+    const slugs = realCatalog.models.map((m) => m.slug);
+    assert.ok(slugs.includes('gpt-6.2-sol'), 'Real Codex bundled catalog must include gpt-6.2-sol');
+    assert.ok(slugs.includes('gpt-6.2-astra'), 'Real Codex bundled catalog must include gpt-6.2-astra');
+    const sol = realCatalog.models.find((m) => m.slug === 'gpt-6.2-sol');
+    assert.equal('model_messages' in sol, false);
+    assert.ok(sol.supported_reasoning_levels.includes('max'));
+    assert.equal(sol.supported_reasoning_levels.includes('ultra'), false);
+    assert.ok(sol.blocked_reasoning_levels.includes('ultra'));
+  }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'm9-cat-'));
   try {

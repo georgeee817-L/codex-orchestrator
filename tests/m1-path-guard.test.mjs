@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadRuntimeConfig } from '../src/config.mjs';
+import { loadTestRuntime } from './helpers/test-runtime.mjs';
 import { assertInsideRoot, normalizeRelPath } from '../src/path-guard.mjs';
 import { assertAllowedCommandBin, assertAllowedPromptFile, resolveProject } from '../src/registry.mjs';
 import { runGit, validateTaskId } from '../src/workspace-manager.mjs';
 
-const runtime = loadRuntimeConfig();
+const runtime = loadTestRuntime();
 
 function makeTmpGitRepo(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -98,12 +98,12 @@ test('M1: rejects traversal, ADS colons, illegal chars, superscript COM/LPT, .gi
   }
 });
 
-test('M1: rejects Windows NTFS directory junction escaping root or ancestor', () => {
+test('M1: rejects directory symlink or NTFS junction escaping root or ancestor', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'm1-root-'));
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'm1-outside-'));
   try {
     const junctionPath = path.join(root, 'escape-link');
-    fs.symlinkSync(outside, junctionPath, 'junction');
+    fs.symlinkSync(outside, junctionPath, process.platform === 'win32' ? 'junction' : 'dir');
     assert.throws(() => assertInsideRoot(root, 'escape-link/secret.txt'), /Symlink or junction/);
     assert.throws(() => assertInsideRoot(root, 'escape-link'), /Symlink or junction/);
   } finally {
