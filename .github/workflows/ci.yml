@@ -41,3 +41,6 @@ jobs:
 
       - name: Run zero-quota contract mismatch demo
         run: npm run demo:contract
+
+      - name: Verify npm package tarball contents
+        run: npm pack --dry-run

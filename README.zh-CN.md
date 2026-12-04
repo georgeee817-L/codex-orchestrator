@@ -1,4 +1,4 @@
-# MACA — Multi-Agent Cooperative Architects（多智能体协同架构与安全交付门禁 · v2.1）
+# MACA — Multi-Agent Cooperative Architects（多智能体协同架构与安全交付门禁 · v2.2）
 
 [![CI](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml)
 
@@ -38,7 +38,33 @@ Antigravity（规划 / 验收 / 集成总控）
 
 ---
 
-## 快速开始（3 步部署）
+## 快速开始（免克隆 `npm` / `npx`，或源码克隆）
+
+### 方式 A：免克隆一键安装（`npm` / `npx`）
+
+```bash
+# 全局安装（或直接用 `npx maca-orchestrator <子命令>` 零安装运行）
+npm install -g maca-orchestrator
+
+# 零额度体验跨模块契约冲突拦截演示（无需先登录 Codex）
+maca demo
+
+# 1. 自动探测工具链、初始化 ~/.maca/config/*.json 与宿主 MCP 配置
+maca setup
+#    或为 Codex / Claude Code / Cursor 生成一键接入配置：
+#    maca host codex|claude|cursor
+
+# 2. 注册需要 MACA 协同管理的 Git 仓库
+maca register my-app /path/to/my-app --modes review,implement,integrate --shared-dep node_modules
+
+# 3. 检查环境健康度并启动本地双语状态面板
+maca doctor
+maca ui
+```
+
+> 通过 `npm`/`npx` 安装时，MACA 会自动将可写配置与任务状态存放在 `~/.maca/`（可通过环境变量 `MACA_HOME` 自定义），不污染包目录。
+
+### 方式 B：源码克隆部署
 
 ```bash
 git clone https://github.com/georgeee817-L/maca-orchestrator.git

@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadProjectsConfig, loadRuntimeConfig, ORCH_ROOT } from '../src/config.mjs';
+import {
+  loadProjectsConfig,
+  loadRuntimeConfig,
+  ORCH_ROOT,
+  resolveDefaultConfigDir,
+  resolveDefaultHomeDir,
+} from '../src/config.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 import { assertDirRealNoLinks, normalizeRelPath } from '../src/path-guard.mjs';
 import { DEFAULT_AUTH, DEFAULT_MODEL_ALIASES, DEFAULT_PROFILES, DEFAULT_QUOTA } from '../src/policy.mjs';
@@ -137,9 +143,10 @@ export function registerProject({
     throw new Error(`Project root must be git repository toplevel (${top}), not subdirectory (${canonRoot})`);
   }
 
+  const defaultHome = resolveDefaultHomeDir();
   const projectsPath = configDir
     ? path.join(path.resolve(configDir), 'projects.json')
-    : path.join(ORCH_ROOT, 'config', 'projects.json');
+    : path.join(resolveDefaultConfigDir(), 'projects.json');
   let cfg = { projects: [] };
   if (fs.existsSync(projectsPath)) {
     cfg = loadProjectsConfig({ projectsPath });
@@ -147,7 +154,7 @@ export function registerProject({
 
   const resolvedBins = Array.from(new Set([runtime.node_exe, ...bins].map((b) => fs.realpathSync(path.resolve(b)))));
   const resolvedPromptRoots = [];
-  for (const r of promptRoots.length ? promptRoots : [path.join(ORCH_ROOT, 'scratch'), path.join(ORCH_ROOT, 'orders')]) {
+  for (const r of promptRoots.length ? promptRoots : [path.join(defaultHome, 'scratch'), path.join(defaultHome, 'orders')]) {
     if (fs.existsSync(r)) resolvedPromptRoots.push(assertDirRealNoLinks(r));
   }
 
@@ -361,7 +368,15 @@ function isUnmodifiedV12EarlyProfiles(profiles) {
   );
 }
 
-export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetProfiles = false } = {}) {
+export function initSetup({
+  repoRoot = ORCH_ROOT,
+  homeDir = null,
+  pluginBaseDir = null,
+  resetProfiles = false,
+} = {}) {
+  const effectiveHome = homeDir
+    ? path.resolve(homeDir)
+    : (repoRoot !== ORCH_ROOT ? path.resolve(repoRoot) : resolveDefaultHomeDir());
   const nodeExe = fs.realpathSync(process.execPath);
   const gitExe = detectGitExe();
   if (!gitExe) {
@@ -377,7 +392,7 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
   const loginRes = runDirect(codexExe, ['login', 'status']);
   const loginStatus = (loginRes.stdout || loginRes.stderr || '').trim();
 
-  const runtimePath = path.join(repoRoot, 'config', 'runtime.json');
+  const runtimePath = path.join(effectiveHome, 'config', 'runtime.json');
   let prevRuntime = {};
   if (fs.existsSync(runtimePath)) {
     try {
@@ -431,27 +446,30 @@ export function initSetup({ repoRoot = ORCH_ROOT, pluginBaseDir = null, resetPro
         prevRuntime.quota?.sample_account_window ?? true,
     },
     proxy_url: prevRuntime.proxy_url ?? null,
-    state_dir: prevRuntime.state_dir || path.join(repoRoot, 'state'),
+    state_dir: prevRuntime.state_dir || path.join(effectiveHome, 'state'),
   };
 
-  fs.mkdirSync(path.join(repoRoot, 'orders'), { recursive: true });
-  fs.mkdirSync(path.join(repoRoot, 'scratch'), { recursive: true });
+  fs.mkdirSync(path.join(effectiveHome, 'orders'), { recursive: true });
+  fs.mkdirSync(path.join(effectiveHome, 'scratch'), { recursive: true });
   fs.mkdirSync(runtimeCfg.state_dir, { recursive: true });
   atomicWriteJson(runtimePath, runtimeCfg);
 
-  const projectsPath = path.join(repoRoot, 'config', 'projects.json');
+  const projectsPath = path.join(effectiveHome, 'config', 'projects.json');
   if (!fs.existsSync(projectsPath)) {
+    const hasGitRoot = fs.existsSync(path.join(repoRoot, '.git'));
     const defaultProj = {
-      projects: [
-        {
-          project_id: 'orchestrator-self',
-          root_path: repoRoot,
-          allowed_modes: ['review'],
-          sandbox_mode: 'read-only',
-          allowed_command_bins: [nodeExe],
-          allowed_prompt_roots: [path.join(repoRoot, 'scratch'), path.join(repoRoot, 'orders')],
-        },
-      ],
+      projects: hasGitRoot
+        ? [
+            {
+              project_id: 'orchestrator-self',
+              root_path: repoRoot,
+              allowed_modes: ['review'],
+              sandbox_mode: 'read-only',
+              allowed_command_bins: [nodeExe],
+              allowed_prompt_roots: [path.join(effectiveHome, 'scratch'), path.join(effectiveHome, 'orders')],
+            },
+          ]
+        : [],
     };
     atomicWriteJson(projectsPath, defaultProj);
   }

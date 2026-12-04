@@ -1,10 +1,48 @@
 {
-  "name": "codex-orchestrator",
-  "version": "2.1.0",
+  "name": "maca-orchestrator",
+  "version": "2.2.0",
   "type": "module",
-  "private": true,
-  "description": "Zero-dependency orchestrator & Antigravity Plugin to drive OpenAI Codex CLI (ChatGPT Plus) safely with isolated worktrees, allowlist verification, and cross-module integration gates.",
+  "description": "Zero-dependency Node.js Multi-Agent Delivery Gate & MCP Orchestrator — isolated git worktrees, independent verification, transactional allowlist patching, and cross-module integration gates across Codex, Claude Code, DeepSeek Harness, and OpenAI-compatible APIs.",
   "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "maca": "./bin/maca.mjs",
+    "maca-orchestrator": "./bin/maca.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/setup.mjs",
+    "plugin/",
+    "config/runtime.example.json",
+    "config/projects.example.json",
+    "examples/contract-mismatch-demo/",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/georgeee817-L/maca-orchestrator.git"
+  },
+  "homepage": "https://github.com/georgeee817-L/maca-orchestrator#readme",
+  "bugs": {
+    "url": "https://github.com/georgeee817-L/maca-orchestrator/issues"
+  },
+  "keywords": [
+    "mcp",
+    "multi-agent",
+    "orchestrator",
+    "codex",
+    "claude-code",
+    "deepseek",
+    "git-worktree",
+    "ai-coding",
+    "verification",
+    "delivery-gate"
+  ],
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "register": "node scripts/setup.mjs register",

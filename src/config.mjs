@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeRuntimePolicy } from './policy.mjs';
@@ -7,9 +8,44 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 export const ORCH_ROOT = path.resolve(__dirname, '..');
 
+/**
+ * Resolve the writable MACA home directory for config/ and state/.
+ *
+ * Priority:
+ *  1. Explicit `MACA_HOME` env var (or `opts.macaHome`).
+ *  2. Local repo checkout (`ORCH_ROOT`) when `.git` or `config/runtime.json` exists
+ *     and the package is not running from `node_modules`.
+ *  3. User-scoped `~/.maca` for global npm / `npx` installs where the package dir is read-only/ephemeral.
+ */
+export function resolveDefaultHomeDir(opts = {}) {
+  const explicit = opts.macaHome ?? process.env.MACA_HOME;
+  if (typeof explicit === 'string' && explicit.trim()) {
+    return path.resolve(explicit.trim());
+  }
+  const root = opts.orchRoot ? path.resolve(opts.orchRoot) : ORCH_ROOT;
+  const segments = root.split(/[\\/]+/).map((s) => s.toLowerCase());
+  const inNodeModules = segments.includes('node_modules');
+  const isLocalCheckout =
+    !inNodeModules &&
+    (fs.existsSync(path.join(root, '.git')) || fs.existsSync(path.join(root, 'config', 'runtime.json')));
+  if (isLocalCheckout) {
+    return root;
+  }
+  const home = opts.homedir || os.homedir();
+  return path.join(home, '.maca');
+}
+
+export function resolveDefaultConfigDir(opts = {}) {
+  return path.join(resolveDefaultHomeDir(opts), 'config');
+}
+
+export function resolveDefaultStateDir(opts = {}) {
+  return path.join(resolveDefaultHomeDir(opts), 'state');
+}
+
 function resolveConfigDir(opts) {
   if (opts?.configDir) return path.resolve(opts.configDir);
-  return path.join(ORCH_ROOT, 'config');
+  return resolveDefaultConfigDir();
 }
 
 function assertRegularFile(filePath, label) {
@@ -26,11 +62,11 @@ function assertRegularFile(filePath, label) {
 
 const SECRET_KEY_RE = /^[A-Z_][A-Z0-9_]*$/;
 
-export function secretsEnvPath(configDir = path.join(ORCH_ROOT, 'config')) {
+export function secretsEnvPath(configDir = resolveDefaultConfigDir()) {
   return path.join(path.resolve(configDir), 'secrets.env');
 }
 
-export function readSecretsEnvMap(configDir = path.join(ORCH_ROOT, 'config')) {
+export function readSecretsEnvMap(configDir = resolveDefaultConfigDir()) {
   const filePath = secretsEnvPath(configDir);
   const map = new Map();
   if (!fs.existsSync(filePath)) return map;
@@ -49,7 +85,7 @@ export function readSecretsEnvMap(configDir = path.join(ORCH_ROOT, 'config')) {
   return map;
 }
 
-export function writeSecretsEnvMap(map, configDir = path.join(ORCH_ROOT, 'config')) {
+export function writeSecretsEnvMap(map, configDir = resolveDefaultConfigDir()) {
   const dir = path.resolve(configDir);
   fs.mkdirSync(dir, { recursive: true });
   const filePath = secretsEnvPath(dir);
@@ -70,7 +106,7 @@ export function writeSecretsEnvMap(map, configDir = path.join(ORCH_ROOT, 'config
 /**
  * Populate process.env from local config/secrets.env for keys not already set in the environment.
  */
-export function loadLocalSecretsEnv(configDir = path.join(ORCH_ROOT, 'config')) {
+export function loadLocalSecretsEnv(configDir = resolveDefaultConfigDir()) {
   const map = readSecretsEnvMap(configDir);
   for (const [k, v] of map.entries()) {
     if (typeof process.env[k] !== 'string' || !process.env[k].trim()) {
@@ -81,9 +117,10 @@ export function loadLocalSecretsEnv(configDir = path.join(ORCH_ROOT, 'config')) 
 }
 
 export function loadRuntimeConfig(opts = {}) {
-  const configPath = typeof opts === 'string'
-    ? path.resolve(opts)
-    : (opts?.configPath ? path.resolve(opts.configPath) : path.join(resolveConfigDir(opts), 'runtime.json'));
+  const explicitPath = typeof opts === 'string' ? opts : (opts?.configPath || opts?.runtimePath);
+  const configPath = explicitPath
+    ? path.resolve(explicitPath)
+    : path.join(resolveConfigDir(opts), 'runtime.json');
   loadLocalSecretsEnv(path.dirname(configPath));
   const raw = fs.readFileSync(configPath, 'utf8');
   const cfg = JSON.parse(raw);
@@ -95,7 +132,7 @@ export function loadRuntimeConfig(opts = {}) {
   }
   const stateDir = typeof opts === 'object' && opts?.stateDir
     ? path.resolve(opts.stateDir)
-    : path.resolve(cfg.state_dir || path.join(ORCH_ROOT, 'state'));
+    : path.resolve(cfg.state_dir || resolveDefaultStateDir());
   const policy = normalizeRuntimePolicy(cfg);
   return {
     ...cfg,

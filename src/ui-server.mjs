@@ -13,6 +13,7 @@ import {
   loadRuntimeConfig,
   ORCH_ROOT,
   readSecretsEnvMap,
+  resolveDefaultConfigDir,
   writeSecretsEnvMap,
 } from './config.mjs';
 import { getQuotaStatus, normalizeRuntimePolicy, resolveExecutionProfile, resolveRoleBinding, ROLE_PRESETS } from './policy.mjs';
@@ -557,8 +558,9 @@ export async function startUiServer({
   repoRoot = ORCH_ROOT,
 } = {}) {
   const token = crypto.randomBytes(32).toString('hex');
-  const resolvedRuntimePath = runtimePath || path.join(repoRoot, 'config', 'runtime.json');
-  const resolvedProjectsPath = projectsPath || path.join(repoRoot, 'config', 'projects.json');
+  const defaultCfgDir = repoRoot !== ORCH_ROOT ? path.join(repoRoot, 'config') : resolveDefaultConfigDir();
+  const resolvedRuntimePath = runtimePath || path.join(defaultCfgDir, 'runtime.json');
+  const resolvedProjectsPath = projectsPath || path.join(defaultCfgDir, 'projects.json');
 
   const getLiveConfig = () => {
     const rt = runtime || loadRuntimeConfig({ runtimePath: resolvedRuntimePath });

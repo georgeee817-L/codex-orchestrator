@@ -1,4 +1,4 @@
-# MACA — Multi-Agent Cooperative Architects (`maca-orchestrator` v2.1)
+# MACA — Multi-Agent Cooperative Architects (`maca-orchestrator` v2.2)
 
 [![CI](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/georgeee817-L/maca-orchestrator/actions/workflows/ci.yml)
 
@@ -38,7 +38,33 @@ When Codex CLI runs on a machine that also has the Codex Desktop App installed, 
 
 ---
 
-## Quick Start (3 Steps on Any Machine)
+## Quick Start (Zero-Clone via `npx` / Global Install, or Git Clone)
+
+### Option A: Zero-Clone CLI (`npm` / `npx`)
+
+```bash
+# Install globally (or run directly via `npx maca-orchestrator <cmd>`)
+npm install -g maca-orchestrator
+
+# Try the zero-quota contract-mismatch verification demo immediately (no Codex login required)
+maca demo
+
+# 1. Auto-detect toolchain & initialize ~/.maca/config/*.json + host MCP config
+maca setup
+#    Or generate configs for Codex / Claude Code / Cursor:
+#    maca host codex|claude|cursor
+
+# 2. Register a Git repository you want MACA to orchestrate
+maca register my-app /path/to/my-app --modes review,implement,integrate --shared-dep node_modules
+
+# 3. Verify environment & launch the local bilingual dashboard
+maca doctor
+maca ui
+```
+
+> When installed via `npm`/`npx`, MACA stores writable config & state cleanly under `~/.maca/` (override with `MACA_HOME=/custom/dir`), keeping the package directory read-only.
+
+### Option B: Local Git Checkout
 
 ```bash
 git clone https://github.com/georgeee817-L/maca-orchestrator.git

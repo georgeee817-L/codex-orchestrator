@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeApplyTask, executeIntegrateProject, executeRunOrder } from '../../src/cli.mjs';
-import { loadTestRuntime } from '../../tests/helpers/test-runtime.mjs';
+import { loadTestRuntime } from '../../src/runtime-detect.mjs';
 import { confirmDelivery } from '../../src/integration-gate.mjs';
 import { runGit } from '../../src/workspace-manager.mjs';
 
